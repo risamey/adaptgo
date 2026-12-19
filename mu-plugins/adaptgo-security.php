@@ -10,13 +10,18 @@ defined('ABSPATH') || exit;
  * 1. Перебор пользователей (логины админов не должны светиться)
  * ------------------------------------------------------------------ */
 
-// REST /wp/v2/users — только для тех, кто может управлять пользователями
-add_filter('rest_pre_dispatch', function ($result, $server, $request) {
-    if (str_starts_with($request->get_route(), '/wp/v2/users') && !current_user_can('list_users')) {
-        return new WP_Error('rest_forbidden', 'Доступ запрещён.', ['status' => 401]);
+// REST /wp/v2/users — для анонимов маршрутов просто нет (в админке, где есть авторизация, работают)
+add_filter('rest_endpoints', function ($endpoints) {
+    if (is_user_logged_in()) {
+        return $endpoints;
     }
-    return $result;
-}, 10, 3);
+    foreach (array_keys($endpoints) as $route) {
+        if (str_starts_with($route, '/wp/v2/users')) {
+            unset($endpoints[$route]);
+        }
+    }
+    return $endpoints;
+}, 99);
 
 // Архивы авторов (?author=1 → /author/admin/) — в магазине не нужны
 add_action('template_redirect', function () {
