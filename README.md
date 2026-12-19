@@ -1,26 +1,23 @@
 # adaptgo.ru — тема WordPress + WooCommerce
 
-## Ветки и деплой
-- `dev` → стейдж **adaptgo.artect.ru**
-- `main` → прод **adaptgo.ru**
-
-На каждый push GitHub Actions проверяет PHP, собирает ассеты (Vite) и выкладывает по SSH (rsync):
-- `theme/adaptgo/` → `wp-content/themes/adaptgo/` (с `--delete`, только внутри темы)
-- `mu-plugins/` → `wp-content/mu-plugins/` (без `--delete`)
+## Деплой (как на lpno)
+Любой push в `main` → GitHub Actions проверяет PHP, собирает ассеты (Vite) и выкладывает по FTP:
+- `theme/adaptgo/` → `wp-content/themes/adaptgo/`
+- `mu-plugins/` → `wp-content/mu-plugins/`
 
 Ядро WP, плагины, `uploads` и база деплоем **не трогаются**.
 
 ## Настройка GitHub (один раз)
-Settings → Environments → создать `staging` и `production`, в каждом прописать секреты:
+Settings → Secrets and variables → Actions → **Secrets**:
 
 | Секрет | Что это |
 |---|---|
-| `SSH_HOST` | хост сервера |
-| `SSH_USER` | пользователь SSH |
-| `SSH_KEY` | приватный ключ деплоя (публичный положить в `~/.ssh/authorized_keys` на сервере) |
-| `WP_DIR` | абсолютный путь к корню WP на сервере |
+| `FTP_HOST` | FTP-сервер хостинга |
+| `FTP_USER` | логин FTP |
+| `FTP_PASSWORD` | пароль FTP |
+| `FTP_DIR` | путь к корню WP **как его видит FTP** (папка с `wp-config.php`), со слэшем в конце, например `/adaptgo.artect.ru/public_html/` |
 
-Если SSH не на 22 порту: Settings → Variables → `SSH_PORT`.
+Если хостинг не умеет FTPS: **Variables** → `FTP_PROTOCOL` = `ftp`.
 
 ## Локально
 ```bash

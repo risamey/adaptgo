@@ -7,7 +7,7 @@
 
 ## Этапы — сайт (ТЗ №1)
 
-- [x] **0. Каркас:** репо, деплой dev → adaptgo.artect.ru, main → adaptgo.ru
+- [x] **0. Каркас:** репо, деплой по FTP как на lpno: push в main → adaptgo.artect.ru (прод adaptgo.ru — потом, отдельно)
 - [x] **1. Ассеты + общий каркас + главная (статика)**
   - CSS/JS/шрифты вёрстки → `theme/adaptgo/src`, сборка Vite → `dist/` (Swiper 11.2.10 из npm, только нужные модули)
   - Картинки дизайна → `theme/adaptgo/assets/img`

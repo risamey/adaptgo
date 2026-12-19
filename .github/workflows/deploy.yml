@@ -1,23 +1,20 @@
-name: Deploy
+name: Deploy to hosting
 
-# push в dev  → стейдж (adaptgo.artect.ru)
-# push в main → прод (adaptgo.ru)
-# Деплоится ТОЛЬКО тема и mu-plugins. Ядро WP, плагины, uploads и база не трогаются.
+# Как на lpno: любой push в main → проверка PHP → сборка → выкладка по FTP.
+# Деплоятся ТОЛЬКО тема и mu-plugins. Ядро WP, плагины, uploads и база не трогаются.
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: deploy-${{ github.ref_name }}
+  group: deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Секреты задаются отдельно для каждого окружения: Settings → Environments → staging / production
-    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -32,24 +29,26 @@ jobs:
       - name: Сборка ассетов
         run: npm ci && npm run build
 
-      - name: Деплой по SSH
-        env:
-          SSH_KEY: ${{ secrets.SSH_KEY }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          WP_DIR: ${{ secrets.WP_DIR }}          # корень WP на сервере, например /home/user/adaptgo.artect.ru/public_html
-          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          SSH="ssh -i ~/.ssh/id_deploy -p $SSH_PORT"
+      # FTP_DIR — путь к корню WordPress так, как его видит FTP (папка с wp-config.php), со слэшем в конце.
+      - name: Деплой темы
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ${{ vars.FTP_PROTOCOL || 'ftps' }}
+          local-dir: ./theme/adaptgo/
+          server-dir: ${{ secrets.FTP_DIR }}wp-content/themes/adaptgo/
+          exclude: |
+            src/**
+            node_modules/**
 
-          # Тема: полная синхронизация (--delete только внутри папки темы)
-          rsync -rlptz --delete -e "$SSH" \
-            --exclude 'src/' --exclude 'node_modules/' \
-            theme/adaptgo/ "$SSH_USER@$SSH_HOST:$WP_DIR/wp-content/themes/adaptgo/"
-
-          # mu-plugins: без --delete, чтобы не снести mu-плагины хостинга
-          rsync -rlptz -e "$SSH" \
-            mu-plugins/ "$SSH_USER@$SSH_HOST:$WP_DIR/wp-content/mu-plugins/"
+      - name: Деплой mu-plugins
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USER }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ${{ vars.FTP_PROTOCOL || 'ftps' }}
+          local-dir: ./mu-plugins/
+          server-dir: ${{ secrets.FTP_DIR }}wp-content/mu-plugins/
