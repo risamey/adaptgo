@@ -8,7 +8,12 @@ add_action('after_setup_theme', function () {
     add_theme_support('responsive-embeds');
 
     register_nav_menus([
-        'header' => 'Шапка',
-        'footer' => 'Подвал',
+        'header' => 'Главное меню (шапка и мобильное)',
     ]);
+});
+
+// Классы <body> из вёрстки
+add_filter('body_class', function ($classes) {
+    $classes[] = 'page';
+    return $classes;
 });
