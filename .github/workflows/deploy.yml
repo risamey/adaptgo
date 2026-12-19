@@ -1,0 +1,55 @@
+name: Deploy
+
+# push в dev  → стейдж (adaptgo.artect.ru)
+# push в main → прод (adaptgo.ru)
+# Деплоится ТОЛЬКО тема и mu-plugins. Ядро WP, плагины, uploads и база не трогаются.
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Секреты задаются отдельно для каждого окружения: Settings → Environments → staging / production
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Проверка синтаксиса PHP
+        run: find theme mu-plugins -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Сборка ассетов
+        run: npm ci && npm run build
+
+      - name: Деплой по SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          WP_DIR: ${{ secrets.WP_DIR }}          # корень WP на сервере, например /home/user/adaptgo.artect.ru/public_html
+          SSH_PORT: ${{ vars.SSH_PORT || '22' }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          SSH="ssh -i ~/.ssh/id_deploy -p $SSH_PORT"
+
+          # Тема: полная синхронизация (--delete только внутри папки темы)
+          rsync -rlptz --delete -e "$SSH" \
+            --exclude 'src/' --exclude 'node_modules/' \
+            theme/adaptgo/ "$SSH_USER@$SSH_HOST:$WP_DIR/wp-content/themes/adaptgo/"
+
+          # mu-plugins: без --delete, чтобы не снести mu-плагины хостинга
+          rsync -rlptz -e "$SSH" \
+            mu-plugins/ "$SSH_USER@$SSH_HOST:$WP_DIR/wp-content/mu-plugins/"
