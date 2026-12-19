@@ -1769,3 +1769,7 @@ fieldset.filters__group { padding: 14px 0; border-bottom: 1px solid var(--c-line
   .cert-promo:hover .cert-card { transform: none; }
   .chat.is-staged .chat__msg { opacity: 1; transform: none; }
 }
+
+/* === WP: доработки под вывод из админки === */
+.accordion__answer > * { margin: 0; }
+.accordion__answer > * + * { margin-top: 0.5em; }

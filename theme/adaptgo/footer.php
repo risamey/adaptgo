@@ -1,4 +1,7 @@
-<?php defined('ABSPATH') || exit; ?>
+<?php
+defined('ABSPATH') || exit;
+[$adaptgo_phone, $adaptgo_phone_href] = adaptgo_phone();
+?>
 </main>
 
 <footer class="footer">
@@ -6,8 +9,8 @@
         <div class="footer__grid">
             <div class="footer__brand">
                 <a class="footer__logo" href="<?php echo adaptgo_link('home'); ?>" aria-label="AdaptGo — на главную"><img src="<?php echo adaptgo_asset('img/brand/logo.png'); ?>" alt="AdaptGo" width="480" height="125" loading="lazy"></a>
-                <p class="footer__about">Интернет-магазин технических средств реабилитации.</p>
-                <a class="footer__phone" href="tel:+78312129050">8 (831) 212-90-50</a>
+                <p class="footer__about"><?php echo esc_html(adaptgo_option('footer_about', 'Интернет-магазин технических средств реабилитации.')); ?></p>
+                <a class="footer__phone" href="<?php echo esc_attr($adaptgo_phone_href); ?>"><?php echo esc_html($adaptgo_phone); ?></a>
             </div>
             <nav class="footer__col" aria-label="Каталог">
                 <p class="footer__title">Каталог</p>

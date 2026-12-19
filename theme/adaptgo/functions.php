@@ -8,6 +8,9 @@ require ADAPTGO_DIR . '/inc/helpers.php';
 require ADAPTGO_DIR . '/inc/setup.php';
 require ADAPTGO_DIR . '/inc/assets.php';
 require ADAPTGO_DIR . '/inc/menus.php';
+require ADAPTGO_DIR . '/inc/acf/fields.php';
+require ADAPTGO_DIR . '/inc/acf/groups.php';
+require ADAPTGO_DIR . '/inc/seed.php';
 
 if (class_exists('WooCommerce')) {
     require ADAPTGO_DIR . '/inc/woocommerce.php';

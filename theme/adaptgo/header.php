@@ -1,7 +1,6 @@
 <?php
 defined('ABSPATH') || exit;
-$adaptgo_phone      = '8 (831) 212-90-50';
-$adaptgo_phone_href = 'tel:+78312129050';
+[$adaptgo_phone, $adaptgo_phone_href] = adaptgo_phone();
 $adaptgo_logo       = adaptgo_asset('img/brand/logo.png');
 $adaptgo_cart_count = adaptgo_cart_count();
 ?>
@@ -20,7 +19,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
 <header class="header" data-header>
     <div class="header__topbar">
         <div class="container header__topbar-inner">
-            <p class="header__tagline">Интернет-магазин технических средств реабилитации</p>
+            <p class="header__tagline"><?php echo esc_html(adaptgo_option('tagline', 'Интернет-магазин технических средств реабилитации')); ?></p>
             <ul class="header__topbar-links">
                 <li><a href="<?php echo adaptgo_link('payment'); ?>">Оплата и доставка</a></li>
                 <li><a href="<?php echo adaptgo_link('home', '#faq'); ?>">Вопросы и ответы</a></li>
@@ -72,7 +71,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
             <?php adaptgo_main_menu('drawer__menu'); ?>
             <div class="drawer__group">
                 <a class="drawer__phone" href="<?php echo esc_attr($adaptgo_phone_href); ?>"><?php echo esc_html($adaptgo_phone); ?></a>
-                <p class="drawer__note">WhatsApp, Telegram: +7 906 352 20 60</p>
+                <?php if ($adaptgo_msg = adaptgo_option('messengers')) : ?><p class="drawer__note"><?php echo esc_html($adaptgo_msg); ?></p><?php endif; ?>
                 <div class="drawer__links">
                     <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('payment'); ?>">Оплата</a>
                     <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('home', '#faq'); ?>">Вопросы и ответы</a>
