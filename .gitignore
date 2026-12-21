@@ -5,3 +5,8 @@ theme/adaptgo/dist/
 .vscode/
 *.log
 .env
+
+# Дампы и промежуточные файлы переноса — в них ПДн
+*.sql
+tools/migrate/raw.json
+tools/migrate/catalog.json

@@ -1,0 +1,725 @@
+<?php
+/**
+ * Plugin Name: AdaptGo — импорт каталога со старого сайта
+ * Description: Переносит каталог adaptgo.ru (OpenCart): категории, бренды, фильтры, товары с вариациями, характеристики, акции, SEO-поля, картинки (скачивает со старого сайта), сопутствующие товары. Инструменты → Импорт каталога.
+ * Author: ARTECT
+ *
+ * Работает пачками по ~20 секунд, позиция хранится в опции — можно закрыть вкладку и продолжить.
+ * Повторный запуск обновляет то, что уже перенесено (поиск по метке _oc_id), а не создаёт дубли.
+ * Данные: mu-plugins/adaptgo-import/data (собраны из дампа скриптом migrate/build.py, без данных клиентов).
+ */
+defined('ABSPATH') || exit;
+
+const AG_IMPORT_DIR    = __DIR__ . '/adaptgo-import/data';
+const AG_IMPORT_BUDGET = 20; // секунд на один запрос
+const AG_IMPORT_STEPS  = ['filters', 'brands', 'categories', 'products', 'images', 'links', 'finish'];
+
+// Картинки качаем со старого сайта — разрешаем его в белом списке исходящих запросов
+add_filter('adaptgo_allowed_hosts', function ($hosts) {
+    $hosts[] = 'adaptgo.ru';
+    return $hosts;
+});
+
+/* ================================================================
+ * Данные
+ * ================================================================ */
+
+function ag_import_read(string $name): array
+{
+    static $cache = [];
+    if (!isset($cache[$name])) {
+        $raw = @file_get_contents(AG_IMPORT_DIR . '/' . $name . '.json.gz');
+        $cache[$name] = $raw ? (json_decode(gzdecode($raw), true) ?: []) : [];
+    }
+    return $cache[$name];
+}
+
+function ag_import_meta(): array
+{
+    return ag_import_read('meta');
+}
+
+function ag_import_chunk(int $i): array
+{
+    return ag_import_read(sprintf('products/%03d', $i));
+}
+
+/* ================================================================
+ * Сопоставление старых ID с новыми
+ * ================================================================ */
+
+function ag_map_posts(): array
+{
+    global $wpdb;
+    $rows = $wpdb->get_results(
+        "SELECT pm.meta_value oc, pm.post_id id FROM {$wpdb->postmeta} pm
+         JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+         WHERE pm.meta_key = '_oc_id' AND p.post_type = 'product'"
+    );
+    return wp_list_pluck($rows, 'id', 'oc');
+}
+
+function ag_map_terms(string $taxonomy): array
+{
+    global $wpdb;
+    $rows = $wpdb->get_results($wpdb->prepare(
+        "SELECT tm.meta_value oc, tm.term_id id FROM {$wpdb->termmeta} tm
+         JOIN {$wpdb->term_taxonomy} tt ON tt.term_id = tm.term_id
+         WHERE tm.meta_key = '_oc_id' AND tt.taxonomy = %s",
+        $taxonomy
+    ));
+    return array_map('intval', wp_list_pluck($rows, 'id', 'oc'));
+}
+
+/* ================================================================
+ * Шаги
+ * ================================================================ */
+
+/** Фильтры OCFilter → глобальные атрибуты WooCommerce (pa_*) с терминами. */
+function ag_step_filters(array &$st): bool
+{
+    foreach (ag_import_meta()['filters'] as $f) {
+        $tax = wc_attribute_taxonomy_name($f['slug']);
+        if (!wc_attribute_taxonomy_id_by_name($f['slug'])) {
+            wc_create_attribute(['name' => $f['name'], 'slug' => $f['slug'], 'type' => 'select', 'order_by' => 'menu_order', 'has_archives' => false]);
+            $st['log'][] = "Фильтр «{$f['name']}» создан";
+        }
+        if (!taxonomy_exists($tax)) {
+            register_taxonomy($tax, ['product'], ['hierarchical' => false, 'show_ui' => false, 'query_var' => true, 'rewrite' => false]);
+        }
+        foreach ($f['values'] as $v) {
+            if (!term_exists($v['slug'], $tax)) {
+                $r = wp_insert_term($v['name'], $tax, ['slug' => $v['slug']]);
+                if (!is_wp_error($r)) {
+                    update_term_meta($r['term_id'], 'order', (int) $v['sort']);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/** Производители → бренды WooCommerce. */
+function ag_step_brands(array &$st): bool
+{
+    if (!taxonomy_exists('product_brand')) {
+        $st['log'][] = 'Таксономии брендов нет (нужен WooCommerce 9.6+) — бренды пропущены';
+        return true;
+    }
+    $map = ag_map_terms('product_brand');
+    foreach (ag_import_meta()['brands'] as $b) {
+        $id = $map[$b['oc_id']] ?? 0;
+        if (!$id) {
+            $exists = get_term_by('slug', $b['slug'], 'product_brand') ?: get_term_by('name', $b['name'], 'product_brand');
+            $id = $exists ? $exists->term_id : 0;
+        }
+        $args = ['slug' => $b['slug'], 'description' => $b['description']];
+        if ($id) {
+            wp_update_term($id, 'product_brand', $args + ['name' => $b['name']]);
+        } else {
+            $r = wp_insert_term($b['name'], 'product_brand', $args);
+            if (is_wp_error($r)) {
+                continue;
+            }
+            $id = $r['term_id'];
+        }
+        update_term_meta($id, '_oc_id', $b['oc_id']);
+        if ($b['image']) {
+            update_term_meta($id, '_ag_src_image', $b['image']);
+        }
+    }
+    $st['log'][] = 'Бренды: ' . count(ag_import_meta()['brands']);
+    return true;
+}
+
+/** Категории (родители раньше детей). Существующие с тем же названием на том же уровне — переиспользуются. */
+function ag_step_categories(array &$st): bool
+{
+    $map = ag_map_terms('product_cat');
+    $created = 0;
+    foreach (ag_import_meta()['categories'] as $c) {
+        $parent = $c['parent'] !== '0' ? (int) ($map[$c['parent']] ?? 0) : 0;
+        $id = (int) ($map[$c['oc_id']] ?? 0);
+
+        if (!$id) {
+            // Категории из наполнения макета: то же название на том же уровне (тире/дефис/регистр/пробелы не важны)
+            foreach (get_terms(['taxonomy' => 'product_cat', 'parent' => $parent, 'hide_empty' => false]) as $t) {
+                if (ag_norm_name($t->name) === ag_norm_name($c['name']) && !get_term_meta($t->term_id, '_oc_id', true)) {
+                    $id = $t->term_id;
+                    break;
+                }
+            }
+        }
+        $args = ['slug' => $c['slug'], 'parent' => $parent, 'description' => $c['description']];
+        if ($id) {
+            $r = wp_update_term($id, 'product_cat', $args + ['name' => $c['name']]);
+        } else {
+            $r = wp_insert_term($c['name'], 'product_cat', $args);
+            $created++;
+        }
+        if (is_wp_error($r)) {
+            $st['log'][] = "Категория «{$c['name']}»: " . $r->get_error_message();
+            continue;
+        }
+        $id = (int) $r['term_id'];
+        $map[$c['oc_id']] = $id;
+        update_term_meta($id, '_oc_id', $c['oc_id']);
+        update_term_meta($id, 'order', (int) $c['sort']);
+        update_term_meta($id, '_ag_hidden', $c['status'] ? '' : '1');
+        ag_save_seo_term($id, $c['seo']);
+        if ($c['image']) {
+            update_term_meta($id, '_ag_src_image', $c['image']);
+        }
+    }
+    $st['log'][] = 'Категории: ' . count(ag_import_meta()['categories']) . " (новых {$created})";
+    return true;
+}
+
+function ag_norm_name(string $s): string
+{
+    $s = html_entity_decode($s, ENT_QUOTES, 'UTF-8');
+    $s = str_replace(['—', '–', '‑'], '-', $s);
+    return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $s)));
+}
+
+/** Товары: по чанкам, с бюджетом времени. */
+function ag_step_products(array &$st, float $deadline): bool
+{
+    $chunks = (int) ag_import_meta()['chunks'];
+    $cats   = ag_map_terms('product_cat');
+    $brands = taxonomy_exists('product_brand') ? ag_map_terms('product_brand') : [];
+    $posts  = ag_map_posts();
+
+    while ($st['chunk'] < $chunks) {
+        $items = ag_import_chunk($st['chunk']);
+        while ($st['index'] < count($items)) {
+            if (microtime(true) > $deadline) {
+                return false;
+            }
+            $p = $items[$st['index']];
+            try {
+                $id = ag_import_product($p, (int) ($posts[$p['oc_id']] ?? 0), $cats, $brands);
+                $posts[$p['oc_id']] = $id;
+                $st['stats']['products']++;
+                $st['stats']['variations'] += count($p['variations']);
+            } catch (Throwable $e) {
+                $st['log'][] = "Товар {$p['oc_id']} «{$p['name']}»: " . $e->getMessage();
+            }
+            $st['index']++;
+        }
+        $st['chunk']++;
+        $st['index'] = 0;
+    }
+    return true;
+}
+
+function ag_import_product(array $p, int $id, array $cats, array $brands): int
+{
+    $variable = !empty($p['variations']);
+    $existing = $id ? wc_get_product($id) : null;
+
+    if ($existing && $existing->is_type('variable') !== $variable) {
+        wp_set_object_terms($id, $variable ? 'variable' : 'simple', 'product_type');
+        $existing = wc_get_product($id);
+    }
+    $product = $existing ?: ($variable ? new WC_Product_Variable() : new WC_Product_Simple());
+
+    $product->set_name($p['name']);
+    $product->set_slug($p['slug']);
+    $product->set_status($p['status']);
+    $product->set_description($p['description']);
+    $product->set_menu_order((int) $p['sort']);
+    $product->set_catalog_visibility('visible');
+
+    // Артикул: при совпадении у другого товара — без артикула, чтобы не падать
+    try {
+        $product->set_sku($p['sku']);
+    } catch (WC_Data_Exception $e) {
+        $product->set_sku('');
+    }
+
+    $product->set_category_ids(array_values(array_filter(array_map(fn($c) => $cats[$c] ?? 0, $p['cats']))));
+    $product->set_weight($p['weight']);
+    [$l, $w, $h] = $p['dims'];
+    $product->set_length($l);
+    $product->set_width($w);
+    $product->set_height($h);
+
+    // Цена / акция
+    if (!$variable) {
+        $product->set_regular_price($p['price'] > 0 ? (string) $p['price'] : '');
+        $product->set_sale_price($p['sale'] ? (string) $p['sale']['price'] : '');
+        $product->set_date_on_sale_from($p['sale']['from'] ?? null ?: null);
+        $product->set_date_on_sale_to($p['sale']['to'] ?? null ?: null);
+    }
+
+    // Наличие
+    $s = $p['stock'];
+    $product->set_manage_stock($s['manage'] && !$variable);
+    if ($s['manage'] && !$variable) {
+        $product->set_stock_quantity($s['qty']);
+        $product->set_backorders('no');
+    }
+    $product->set_stock_status($s['status']);
+
+    // Атрибуты: варианты (для вариаций) + фильтры (глобальные) + характеристики
+    $attributes = [];
+    $pos = 0;
+    $option_names = [];
+    foreach ($p['options'] as $o) {
+        $a = new WC_Product_Attribute();
+        $a->set_name($o['name']);
+        $a->set_options($o['values']);
+        $a->set_visible(true);
+        $a->set_variation(true);
+        $a->set_position($pos++);
+        $attributes[] = $a;
+        $option_names[mb_strtolower($o['name'])] = true;
+    }
+    foreach ($p['filters'] as $slug => $values) {
+        $tax = wc_attribute_taxonomy_name($slug);
+        $aid = wc_attribute_taxonomy_id_by_name($slug);
+        if (!$aid) {
+            continue;
+        }
+        $term_ids = [];
+        foreach ($values as $v) {
+            $t = get_term_by('slug', $v, $tax);
+            if ($t) {
+                $term_ids[] = $t->term_id;
+            }
+        }
+        if ($term_ids) {
+            $a = new WC_Product_Attribute();
+            $a->set_id($aid);
+            $a->set_name($tax);
+            $a->set_options($term_ids);
+            $a->set_visible(false); // фильтр каталога; в характеристиках показываем текстовые
+            $a->set_position($pos++);
+            $attributes[] = $a;
+        }
+    }
+    $seen = [];
+    foreach ($p['attrs'] as [$name, $value]) {
+        $key = mb_strtolower($name);
+        if (isset($option_names[$key]) || isset($seen[$key])) {
+            continue;
+        }
+        $seen[$key] = true;
+        $a = new WC_Product_Attribute();
+        $a->set_name($name);
+        $a->set_options([$value]);
+        $a->set_visible(true);
+        $a->set_variation(false);
+        $a->set_position($pos++);
+        $attributes[] = $a;
+    }
+    $product->set_attributes($attributes);
+
+    $id = $product->save();
+
+    // Бренд
+    if (taxonomy_exists('product_brand')) {
+        wp_set_object_terms($id, $p['brand'] && isset($brands[$p['brand']]) ? [(int) $brands[$p['brand']]] : [], 'product_brand');
+    }
+
+    // Метаданные
+    update_post_meta($id, '_oc_id', $p['oc_id']);
+    update_post_meta($id, '_ag_src_images', array_values(array_filter(array_merge([$p['image']], $p['gallery']))));
+    update_post_meta($id, '_ag_related', $p['related']);
+    update_post_meta($id, '_adaptgo_availability', $s['note']);
+    update_post_meta($id, 'cert_eligible', $p['cert'] ? '1' : '0');
+    update_post_meta($id, '_cert_eligible', 'field_ag_cert_eligible');
+    ag_save_seo_post($id, $p['seo']);
+
+    if ($variable) {
+        ag_import_variations($id, $p);
+    }
+    return $id;
+}
+
+function ag_import_variations(int $parent_id, array $p): void
+{
+    $parent = wc_get_product($parent_id);
+    foreach ($parent->get_children() as $child) {
+        wp_delete_post($child, true);
+    }
+    $keys = array_map(fn($o) => sanitize_title($o['name']), $p['options']);
+    foreach ($p['variations'] as $i => $v) {
+        $var = new WC_Product_Variation();
+        $var->set_parent_id($parent_id);
+        $var->set_attributes(array_combine($keys, $v['attrs']));
+        $var->set_regular_price($v['price'] > 0 ? (string) $v['price'] : '');
+        $var->set_sale_price($v['sale'] !== null ? (string) $v['sale'] : '');
+        if ($p['sale']) {
+            $var->set_date_on_sale_from($p['sale']['from'] ?: null);
+            $var->set_date_on_sale_to($p['sale']['to'] ?: null);
+        }
+        if ($v['qty'] !== null) {
+            $var->set_manage_stock(true);
+            $var->set_stock_quantity($v['qty']);
+            $var->set_stock_status($v['qty'] > 0 ? 'instock' : $p['stock']['status']);
+        } else {
+            $var->set_manage_stock(false);
+            $var->set_stock_status($p['stock']['status']);
+        }
+        $var->set_menu_order($i);
+        $var->set_status('publish');
+        $var->save();
+    }
+    WC_Product_Variable::sync($parent_id);
+    wc_delete_product_transients($parent_id);
+}
+
+/** Картинки: категории, бренды, товары. Скачиваются со старого сайта. */
+function ag_step_images(array &$st, float $deadline): bool
+{
+    // Категории и бренды (один раз). Уже стоящие картинки (например, из макета) не трогаем.
+    if (empty($st['terms_images_done'])) {
+        foreach (['product_cat', 'product_brand'] as $tax) {
+            if (!taxonomy_exists($tax)) {
+                continue;
+            }
+            foreach (get_terms(['taxonomy' => $tax, 'hide_empty' => false, 'meta_key' => '_ag_src_image']) as $t) {
+                if (microtime(true) > $deadline) {
+                    return false;
+                }
+                if ((int) get_term_meta($t->term_id, 'thumbnail_id', true)) {
+                    continue;
+                }
+                $att = ag_import_media(get_term_meta($t->term_id, '_ag_src_image', true), 0, $t->name);
+                if ($att) {
+                    update_term_meta($t->term_id, 'thumbnail_id', $att);
+                }
+            }
+        }
+        $st['terms_images_done'] = 1;
+    }
+
+    $ids = get_posts([
+        'post_type'   => 'product',
+        'post_status' => ['publish', 'draft'],
+        'numberposts' => -1,
+        'fields'      => 'ids',
+        'orderby'     => 'ID',
+        'order'       => 'ASC',
+        'meta_key'    => '_oc_id',
+    ]);
+    while ($st['index'] < count($ids)) {
+        $id = $ids[$st['index']];
+        $src = (array) get_post_meta($id, '_ag_src_images', true);
+        $done = (array) (get_post_meta($id, '_ag_images_done', true) ?: []);
+        $gallery = [];
+        $prefetched = ag_import_prefetch($src); // все картинки товара качаем параллельно
+        foreach ($src as $n => $path) {
+            if (microtime(true) > $deadline) {
+                ag_import_cleanup($prefetched);
+                return false;
+            }
+            $att = ag_import_media($path, $id, get_the_title($id), $prefetched[$path] ?? '');
+            if (!$att) {
+                $st['stats']['images_failed']++;
+                continue;
+            }
+            if (!in_array($path, $done, true)) {
+                $done[] = $path;
+                $st['stats']['images']++;
+                update_post_meta($id, '_ag_images_done', $done);
+            }
+            if ($n === 0) {
+                set_post_thumbnail($id, $att);
+            } else {
+                $gallery[] = $att;
+            }
+        }
+        update_post_meta($id, '_product_image_gallery', implode(',', $gallery));
+        ag_import_cleanup($prefetched);
+        $st['index']++;
+    }
+    return true;
+}
+
+/** Скачать картинку со старого сайта в медиатеку (повторно не качает — ищет по метке источника). */
+/** Параллельная загрузка картинок, которых ещё нет в медиатеке. Возвращает [путь => временный файл]. */
+function ag_import_prefetch(array $paths): array
+{
+    global $wpdb;
+    $need = [];
+    foreach (array_unique(array_filter(array_map('trim', $paths))) as $path) {
+        $exists = $wpdb->get_var($wpdb->prepare("SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = '_ag_src' AND meta_value = %s LIMIT 1", $path));
+        if (!$exists) {
+            $need[$path] = ag_import_url($path);
+        }
+    }
+    if (count($need) < 2 || !class_exists('WpOrg\\Requests\\Requests')) {
+        return [];
+    }
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    $requests = [];
+    $files = [];
+    foreach ($need as $path => $url) {
+        // Только старый сайт — тот же хост, что разрешён в белом списке исходящих запросов
+        if (wp_parse_url($url, PHP_URL_HOST) !== 'adaptgo.ru') {
+            continue;
+        }
+        $files[$path] = wp_tempnam(basename($path));
+        $requests[$path] = ['url' => $url, 'type' => 'GET', 'options' => ['filename' => $files[$path], 'timeout' => 30]];
+    }
+    $responses = \WpOrg\Requests\Requests::request_multiple($requests, ['timeout' => 30, 'connect_timeout' => 10]);
+    $ok = [];
+    foreach ($files as $path => $file) {
+        $r = $responses[$path] ?? null;
+        if ($r instanceof \WpOrg\Requests\Response && $r->status_code === 200 && filesize($file) > 0) {
+            $ok[$path] = $file;
+        } else {
+            @unlink($file);
+        }
+    }
+    return $ok;
+}
+
+function ag_import_cleanup(array $files): void
+{
+    foreach ($files as $f) {
+        if (is_file($f)) {
+            @unlink($f);
+        }
+    }
+}
+
+function ag_import_url(string $path): string
+{
+    return ag_import_meta()['image_base'] . implode('/', array_map('rawurlencode', explode('/', trim($path))));
+}
+
+function ag_import_media(string $path, int $parent, string $title, string $tmp = ''): int
+{
+    global $wpdb;
+    $path = trim($path);
+    if ($path === '') {
+        return 0;
+    }
+    $found = $wpdb->get_var($wpdb->prepare(
+        "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_ag_src' AND meta_value = %s LIMIT 1",
+        $path
+    ));
+    if ($found) {
+        return (int) $found;
+    }
+
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+
+    if ($tmp === '' || !is_file($tmp)) {
+        $tmp = download_url(ag_import_url($path), 30);
+        if (is_wp_error($tmp)) {
+            return 0;
+        }
+    }
+    $name = sanitize_file_name(basename($path));
+    $id = media_handle_sideload(['name' => $name, 'tmp_name' => $tmp], $parent, $title);
+    if (is_wp_error($id)) {
+        @unlink($tmp);
+        return 0;
+    }
+    update_post_meta($id, '_ag_src', $path);
+    update_post_meta($id, '_wp_attachment_image_alt', $title);
+    return (int) $id;
+}
+
+/** Сопутствующие товары (related в OpenCart → «Рекомендуем» / upsells). */
+function ag_step_links(array &$st, float $deadline): bool
+{
+    $posts = ag_map_posts();
+    $ids = array_values($posts);
+    sort($ids);
+    while ($st['index'] < count($ids)) {
+        if (microtime(true) > $deadline) {
+            return false;
+        }
+        $id = (int) $ids[$st['index']];
+        $related = array_values(array_filter(array_map(fn($oc) => (int) ($posts[$oc] ?? 0), (array) get_post_meta($id, '_ag_related', true))));
+        update_post_meta($id, '_upsell_ids', $related);
+        $st['index']++;
+    }
+    return true;
+}
+
+/** Финал: редиректы, пересчёт, постоянные ссылки. */
+function ag_step_finish(array &$st): bool
+{
+    $meta = ag_import_meta();
+    update_option('adaptgo_old_keywords', $meta['redirect_keywords'], false);
+    update_option('adaptgo_old_info', $meta['info_redirects'], false);
+
+    // Короткие адреса: /catalog/<категория>/, /product/<товар>/
+    $perm = (array) get_option('woocommerce_permalinks', []);
+    if (empty($perm['category_base']) || $perm['category_base'] === 'product-category') {
+        $perm['category_base'] = 'catalog';
+        update_option('woocommerce_permalinks', $perm);
+    }
+
+    if (function_exists('wc_recount_all_terms')) {
+        wc_recount_all_terms();
+    }
+    wc_delete_product_transients();
+    flush_rewrite_rules(false);
+    $st['log'][] = 'Готово: редиректы со старых адресов включены, счётчики пересчитаны';
+    return true;
+}
+
+/* ---------- SEO-поля (выводит тема; при подключении SEO-плагина — перенесём) ---------- */
+
+function ag_save_seo_post(int $id, array $seo): void
+{
+    update_post_meta($id, '_adaptgo_seo_title', $seo['title']);
+    update_post_meta($id, '_adaptgo_seo_description', $seo['description']);
+    update_post_meta($id, '_adaptgo_h1', $seo['h1']);
+}
+
+function ag_save_seo_term(int $id, array $seo): void
+{
+    update_term_meta($id, '_adaptgo_seo_title', $seo['title']);
+    update_term_meta($id, '_adaptgo_seo_description', $seo['description']);
+    update_term_meta($id, '_adaptgo_h1', $seo['h1']);
+}
+
+/* ================================================================
+ * Раннер: один AJAX-запрос = работа ~20 секунд
+ * ================================================================ */
+
+function ag_import_state(): array
+{
+    return get_option('adaptgo_import_state', []) + [
+        'step' => 0, 'chunk' => 0, 'index' => 0, 'done' => false, 'log' => [],
+        'stats' => ['products' => 0, 'variations' => 0, 'images' => 0, 'images_failed' => 0],
+    ];
+}
+
+add_action('wp_ajax_adaptgo_import', function () {
+    check_ajax_referer('adaptgo_import');
+    if (!current_user_can('manage_options')) {
+        wp_send_json_error('Нет прав', 403);
+    }
+    if (!class_exists('WooCommerce')) {
+        wp_send_json_error('WooCommerce не активен');
+    }
+    @set_time_limit(120);
+    wp_raise_memory_limit('admin');
+    wp_defer_term_counting(true);
+
+    $st = ag_import_state();
+    $deadline = microtime(true) + AG_IMPORT_BUDGET;
+
+    while (!$st['done'] && microtime(true) < $deadline) {
+        $step = AG_IMPORT_STEPS[$st['step']];
+        $fn = 'ag_step_' . $step;
+        $finished = in_array($step, ['products', 'images', 'links'], true) ? $fn($st, $deadline) : $fn($st);
+        if ($finished) {
+            $st['step']++;
+            $st['chunk'] = 0;
+            $st['index'] = 0;
+            if ($st['step'] >= count(AG_IMPORT_STEPS)) {
+                $st['done'] = true;
+            }
+        }
+    }
+    $st['log'] = array_slice($st['log'], -200);
+    update_option('adaptgo_import_state', $st, false);
+
+    wp_defer_term_counting(false);
+
+    $meta = ag_import_meta();
+    wp_send_json_success([
+        'done'  => $st['done'],
+        'step'  => AG_IMPORT_STEPS[min($st['step'], count(AG_IMPORT_STEPS) - 1)],
+        'stats' => $st['stats'],
+        'total' => $meta['counts'],
+        'log'   => array_slice($st['log'], -15),
+    ]);
+});
+
+add_action('admin_post_adaptgo_import_reset', function () {
+    check_admin_referer('adaptgo_import_reset');
+    if (current_user_can('manage_options')) {
+        delete_option('adaptgo_import_state');
+    }
+    wp_safe_redirect(admin_url('tools.php?page=adaptgo-import'));
+    exit;
+});
+
+/* ================================================================
+ * Экран: Инструменты → Импорт каталога
+ * ================================================================ */
+
+add_action('admin_menu', function () {
+    add_management_page('Импорт каталога', 'Импорт каталога', 'manage_options', 'adaptgo-import', 'ag_import_screen');
+});
+
+function ag_import_screen(): void
+{
+    $meta = ag_import_meta();
+    $st = ag_import_state();
+    $c = $meta['counts'] ?? [];
+    $labels = ['filters' => 'Фильтры', 'brands' => 'Бренды', 'categories' => 'Категории', 'products' => 'Товары', 'images' => 'Картинки', 'links' => 'Сопутствующие', 'finish' => 'Завершение'];
+    ?>
+    <div class="wrap">
+      <h1>Импорт каталога со старого сайта</h1>
+      <p>Источник: <b><?php echo esc_html($meta['source'] ?? '—'); ?></b>.
+        В файле: товаров <b><?php echo (int) ($c['products'] ?? 0); ?></b> (вариаций <?php echo (int) ($c['variations'] ?? 0); ?>),
+        категорий <b><?php echo (int) ($c['categories'] ?? 0); ?></b>, брендов <b><?php echo (int) ($c['brands'] ?? 0); ?></b>,
+        картинок <b><?php echo (int) ($c['images'] ?? 0); ?></b> (≈1,5 ГБ, качаются со старого сайта).</p>
+      <p>Идёт пачками. Вкладку можно закрыть — при следующем нажатии продолжит с того же места. Картинки — самый долгий этап (час-два).</p>
+      <p>
+        <button class="button button-primary" id="ag-start"><?php echo $st['done'] ? 'Запустить заново' : ($st['step'] || $st['index'] ? 'Продолжить' : 'Начать импорт'); ?></button>
+        <button class="button" id="ag-stop" disabled>Пауза</button>
+      </p>
+      <p id="ag-status" style="font-size:14px"><?php
+        echo $st['done'] ? '✅ Импорт завершён.' : 'Этап: <b>' . esc_html($labels[AG_IMPORT_STEPS[$st['step']]] ?? '') . '</b>';
+      ?></p>
+      <div style="background:#fff;border:1px solid #ccd0d4;padding:10px;max-height:320px;overflow:auto;font-family:monospace;font-size:12px" id="ag-log"><?php
+        foreach (array_slice($st['log'], -15) as $l) {
+            echo esc_html($l) . '<br>';
+        }
+      ?></div>
+      <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="margin-top:16px">
+        <input type="hidden" name="action" value="adaptgo_import_reset">
+        <?php wp_nonce_field('adaptgo_import_reset'); ?>
+        <button class="button-link" onclick="return confirm('Сбросить прогресс? Уже перенесённое не удалится, импорт начнётся сначала и обновит товары.')">Сбросить прогресс</button>
+      </form>
+    </div>
+    <script>
+    (function () {
+      const labels = <?php echo wp_json_encode($labels); ?>;
+      const btn = document.getElementById('ag-start'), stop = document.getElementById('ag-stop');
+      const status = document.getElementById('ag-status'), log = document.getElementById('ag-log');
+      let running = false, fails = 0;
+      if (<?php echo $st['done'] ? 'true' : 'false'; ?>) {
+        btn.addEventListener('click', e => { if (!confirm('Импорт уже завершён. Сбросьте прогресс внизу, чтобы прогнать заново.')) e.preventDefault(); }, {once: true});
+      }
+      async function tick() {
+        if (!running) return;
+        const body = new URLSearchParams({action: 'adaptgo_import', _ajax_nonce: '<?php echo esc_js(wp_create_nonce('adaptgo_import')); ?>'});
+        try {
+          const r = await fetch(ajaxurl, {method: 'POST', body, credentials: 'same-origin'});
+          const j = await r.json();
+          if (!j.success) throw new Error(j.data || 'ошибка');
+          fails = 0;
+          const d = j.data, s = d.stats, t = d.total;
+          status.innerHTML = d.done ? '✅ Импорт завершён.' :
+            `Этап: <b>${labels[d.step]}</b> · товаров ${s.products} / ${t.products} · вариаций ${s.variations} · картинок ${s.images} / ${t.images}` + (s.images_failed ? ` · не скачалось ${s.images_failed}` : '');
+          log.innerHTML = d.log.map(l => l.replace(/</g, '&lt;')).join('<br>');
+          if (d.done) { running = false; btn.disabled = false; stop.disabled = true; return; }
+        } catch (e) {
+          if (++fails > 5) { status.innerHTML += '<br>⚠️ Остановлено после 5 ошибок подряд: ' + e.message + '. Нажмите «Продолжить».'; running = false; btn.disabled = false; stop.disabled = true; return; }
+          await new Promise(r => setTimeout(r, 5000));
+        }
+        tick();
+      }
+      btn.addEventListener('click', () => { running = true; btn.disabled = true; stop.disabled = false; btn.textContent = 'Продолжить'; tick(); });
+      stop.addEventListener('click', () => { running = false; btn.disabled = false; stop.disabled = true; });
+    })();
+    </script>
+    <?php
+}
