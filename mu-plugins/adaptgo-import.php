@@ -14,6 +14,13 @@ const AG_IMPORT_DIR    = __DIR__ . '/adaptgo-import/data';
 const AG_IMPORT_BUDGET = 20; // секунд на один запрос
 const AG_IMPORT_STEPS  = ['filters', 'brands', 'categories', 'products', 'images', 'links', 'finish'];
 
+// Во время импорта Jetpack (если ещё стоит) не должен копить очередь синхронизации в памяти
+if (wp_doing_ajax() && ($_POST['action'] ?? '') === 'adaptgo_import') {
+    add_filter('jetpack_sync_listener_should_load', '__return_false');
+    add_filter('jetpack_sync_sender_should_load', '__return_false');
+    add_filter('admin_memory_limit', fn() => '1024M');
+}
+
 // Картинки качаем со старого сайта — разрешаем его в белом списке исходящих запросов
 add_filter('adaptgo_allowed_hosts', function ($hosts) {
     $hosts[] = 'adaptgo.ru';
@@ -637,6 +644,7 @@ add_action('wp_ajax_adaptgo_import', function () {
             if ($st['step'] >= count(AG_IMPORT_STEPS)) {
                 $st['done'] = true;
             }
+            break; // каждый завершённый этап сразу сохраняем
         }
     }
     $st['log'] = array_slice($st['log'], -200);
@@ -651,6 +659,7 @@ add_action('wp_ajax_adaptgo_import', function () {
         'stats' => $st['stats'],
         'total' => $meta['counts'],
         'log'   => array_slice($st['log'], -15),
+        'mem'   => round(memory_get_peak_usage() / 1048576) . ' МБ из ' . ini_get('memory_limit'),
     ]);
 });
 
@@ -730,7 +739,7 @@ function ag_import_screen(): void
           fails = 0;
           const d = j.data, s = d.stats, t = d.total;
           status.innerHTML = d.done ? '✅ Импорт завершён.' :
-            `Этап: <b>${labels[d.step]}</b> · товаров ${s.products} / ${t.products} · вариаций ${s.variations} · картинок ${s.images} / ${t.images}` + (s.images_failed ? ` · не скачалось ${s.images_failed}` : '');
+            `Этап: <b>${labels[d.step]}</b> · товаров ${s.products} / ${t.products} · вариаций ${s.variations} · картинок ${s.images} / ${t.images}` + (s.images_failed ? ` · не скачалось ${s.images_failed}` : '') + ` · память ${d.mem}`;
           log.innerHTML = d.log.map(l => l.replace(/</g, '&lt;')).join('<br>');
           if (d.done) { running = false; btn.disabled = false; stop.disabled = true; return; }
         } catch (e) {

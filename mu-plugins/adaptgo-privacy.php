@@ -226,3 +226,17 @@ add_action('admin_menu', function () {
         echo '<button class="button" name="adaptgo_clear" value="1">Очистить журнал</button></form></div>';
     });
 });
+
+/* ==================================================================
+ * 7. Хвосты Jetpack: очередь синхронизации с WordPress.com.
+ *    Отправить её нельзя (запрет передачи за рубеж), а копится она в базе и в памяти.
+ *    Когда Jetpack удалён — чистим остатки.
+ * ================================================================== */
+add_action('admin_init', function () {
+    if (class_exists('Jetpack') || get_option('adaptgo_jetpack_cleaned') || !current_user_can('manage_options')) {
+        return;
+    }
+    global $wpdb;
+    $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE 'jpsq\\_%' OR option_name LIKE 'jetpack\\_sync\\_%' OR option_name LIKE '\\_transient\\_jetpack\\_%' OR option_name LIKE '\\_transient\\_timeout\\_jetpack\\_%'");
+    update_option('adaptgo_jetpack_cleaned', 1, false);
+});
