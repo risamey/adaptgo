@@ -607,6 +607,15 @@ add_action('wp_ajax_adaptgo_import', function () {
     }
     @set_time_limit(120);
     wp_raise_memory_limit('admin');
+
+    // Фатальная ошибка (память, таймаут) не ловится try/catch — сохраняем её, экран импорта покажет
+    register_shutdown_function(function () {
+        $e = error_get_last();
+        if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+            update_option('adaptgo_import_last_error', sprintf('%s (%s:%d)', $e['message'], str_replace(ABSPATH, '', $e['file']), $e['line']), false);
+        }
+    });
+    delete_option('adaptgo_import_last_error');
     wp_defer_term_counting(true);
 
     $st = ag_import_state();
@@ -615,7 +624,12 @@ add_action('wp_ajax_adaptgo_import', function () {
     while (!$st['done'] && microtime(true) < $deadline) {
         $step = AG_IMPORT_STEPS[$st['step']];
         $fn = 'ag_step_' . $step;
-        $finished = in_array($step, ['products', 'images', 'links'], true) ? $fn($st, $deadline) : $fn($st);
+        try {
+            $finished = in_array($step, ['products', 'images', 'links'], true) ? $fn($st, $deadline) : $fn($st);
+        } catch (Throwable $e) {
+            update_option('adaptgo_import_state', $st, false);
+            wp_send_json_error(sprintf('Шаг «%s»: %s (%s:%d)', $step, $e->getMessage(), str_replace(ABSPATH, '', $e->getFile()), $e->getLine()));
+        }
         if ($finished) {
             $st['step']++;
             $st['chunk'] = 0;
@@ -675,6 +689,9 @@ function ag_import_screen(): void
         <button class="button button-primary" id="ag-start"><?php echo $st['done'] ? 'Запустить заново' : ($st['step'] || $st['index'] ? 'Продолжить' : 'Начать импорт'); ?></button>
         <button class="button" id="ag-stop" disabled>Пауза</button>
       </p>
+      <?php if ($err = get_option('adaptgo_import_last_error')) : ?>
+        <div class="notice notice-error"><p><b>Последняя ошибка на сервере:</b> <code><?php echo esc_html($err); ?></code></p></div>
+      <?php endif; ?>
       <p id="ag-status" style="font-size:14px"><?php
         echo $st['done'] ? '✅ Импорт завершён.' : 'Этап: <b>' . esc_html($labels[AG_IMPORT_STEPS[$st['step']]] ?? '') . '</b>';
       ?></p>
@@ -703,8 +720,13 @@ function ag_import_screen(): void
         const body = new URLSearchParams({action: 'adaptgo_import', _ajax_nonce: '<?php echo esc_js(wp_create_nonce('adaptgo_import')); ?>'});
         try {
           const r = await fetch(ajaxurl, {method: 'POST', body, credentials: 'same-origin'});
-          const j = await r.json();
-          if (!j.success) throw new Error(j.data || 'ошибка');
+          const raw = await r.text();
+          let j;
+          try { j = JSON.parse(raw); } catch (_) {
+            // Сервер упал с HTML-страницей ошибки — перезагружаем экран, он покажет сохранённую причину
+            running = false; location.reload(); return;
+          }
+          if (!j.success) { status.innerHTML += '<br>⚠️ ' + String(j.data).replace(/</g, '&lt;'); running = false; btn.disabled = false; stop.disabled = true; return; }
           fails = 0;
           const d = j.data, s = d.stats, t = d.total;
           status.innerHTML = d.done ? '✅ Импорт завершён.' :
