@@ -21,13 +21,23 @@ function adaptgo_translit(string $s): string
     return strtr($s, $map);
 }
 
+/**
+ * Два транслитератора одновременно нельзя: разные таблицы дают разные ключи атрибутов,
+ * и WooCommerce бесконечно пересохраняет вариативный товар (кончается память).
+ * Если активен плагин Cyr-To-Lat — работает он, этот файл молчит.
+ */
+function adaptgo_translit_enabled(): bool
+{
+    return !defined('CYR_TO_LAT_VERSION');
+}
+
 add_filter('sanitize_title', function ($title, $raw = '', $context = 'save') {
-    if ($context === 'save' && preg_match('/[\x{0400}-\x{04FF}]/u', (string) $title)) {
+    if (adaptgo_translit_enabled() && $context === 'save' && preg_match('/[\x{0400}-\x{04FF}]/u', (string) $title)) {
         $title = adaptgo_translit((string) $title);
     }
     return $title;
 }, 9, 3);
 
 add_filter('sanitize_file_name', function ($name) {
-    return preg_match('/[\x{0400}-\x{04FF}]/u', $name) ? adaptgo_translit($name) : $name;
+    return adaptgo_translit_enabled() && preg_match('/[\x{0400}-\x{04FF}]/u', $name) ? adaptgo_translit($name) : $name;
 }, 9);

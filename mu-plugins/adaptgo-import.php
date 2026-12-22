@@ -14,10 +14,8 @@ const AG_IMPORT_DIR    = __DIR__ . '/adaptgo-import/data';
 const AG_IMPORT_BUDGET = 20; // секунд на один запрос
 const AG_IMPORT_STEPS  = ['filters', 'brands', 'categories', 'products', 'images', 'links', 'finish'];
 
-// Во время импорта Jetpack (если ещё стоит) не должен копить очередь синхронизации в памяти
+// Запас памяти на время импорта (обработка больших картинок)
 if (wp_doing_ajax() && ($_POST['action'] ?? '') === 'adaptgo_import') {
-    add_filter('jetpack_sync_listener_should_load', '__return_false');
-    add_filter('jetpack_sync_sender_should_load', '__return_false');
     add_filter('admin_memory_limit', fn() => '1024M');
 }
 
