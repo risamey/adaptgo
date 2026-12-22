@@ -498,6 +498,7 @@ function ag_images_run(): void
     $is['last'] = time();
     if ($GLOBALS['ag_media_error']) {
         $is['error'] = $GLOBALS['ag_media_error'];
+        $is['disk'] = str_starts_with($is['error'], 'сохранение') ? ag_disk_test() : '';
     }
     if ($fails >= 4) {
         // Старый сайт не отвечает: ждём 5, 10, 20… минут, максимум час.
@@ -514,6 +515,27 @@ function ag_images_run(): void
         wp_clear_scheduled_hook('adaptgo_images_tick');
     }
     $wpdb->query("SELECT RELEASE_LOCK('adaptgo_images')");
+}
+
+/** Проверка записи в uploads: чтобы отличить кончившееся место от прав на папку. */
+function ag_disk_test(): string
+{
+    $dir = wp_upload_dir();
+    if (!empty($dir['error'])) {
+        return 'папка: ' . $dir['error'];
+    }
+    $f = $dir['path'] . '/adaptgo-disk-test.tmp';
+    error_clear_last();
+    $written = @file_put_contents($f, str_repeat('x', 2 * MB_IN_BYTES));
+    $err = error_get_last()['message'] ?? '';
+    @unlink($f);
+    return sprintf(
+        'запись 2 МБ: %s; папка доступна для записи: %s; свободно на диске: %s%s',
+        $written === false ? 'нет' : size_format($written),
+        is_writable($dir['path']) ? 'да' : 'нет',
+        function_exists('disk_free_space') && ($free = @disk_free_space($dir['path'])) !== false ? size_format($free) : 'неизвестно',
+        $err ? '; ' . preg_replace('~^.*: ~', '', $err) : ''
+    );
 }
 
 /** Картинки категорий и брендов. Уже стоящие (из макета) не трогаем. */
@@ -547,6 +569,7 @@ add_action('rest_api_init', function () {
                 'left'     => ag_images_left(),
                 'done'     => (bool) get_option('adaptgo_images_done'),
                 'error'    => current_user_can('manage_options') ? $is['error'] : preg_replace('~[/\\\\][^\s]*~', '…', $is['error']),
+                'disk'     => $is['disk'] ?? '',
                 'last'     => $is['last'] ? wp_date('H:i:s', $is['last']) : '',
                 'retry_at' => $is['retry_at'] > time() ? wp_date('H:i', $is['retry_at']) : '',
             ];
@@ -811,7 +834,7 @@ function ag_import_screen(): void
         картинок <b><?php echo (int) ($c['images'] ?? 0); ?></b> (≈1,5 ГБ, качаются со старого сайта).</p>
       <?php $is = ag_images_state(); $left = ag_images_left(); ?>
       <p><b>Картинки:</b> <?php echo get_option('adaptgo_images_done') ? '✅ все загружены' : 'грузятся в фоне, вкладка не нужна. Осталось товаров: <b>' . (int) $left . '</b>'; ?><?php
-        if (!get_option('adaptgo_images_done') && $is['error']) { echo '<br>Последняя ошибка: <code>' . esc_html($is['error']) . '</code>' . ($is['retry_at'] > time() ? ', повтор в ' . esc_html(wp_date('H:i', $is['retry_at'])) : ''); } ?></p>
+        if (!get_option('adaptgo_images_done') && $is['error']) { echo '<br>Последняя ошибка: <code>' . esc_html($is['error']) . '</code>' . (empty($is['disk']) ? '' : '<br>' . esc_html($is['disk'])) . ($is['retry_at'] > time() ? ', повтор в ' . esc_html(wp_date('H:i', $is['retry_at'])) : ''); } ?></p>
       <p>Идёт пачками. Вкладку можно закрыть — при следующем нажатии продолжит с того же места.</p>
       <p>
         <button class="button button-primary" id="ag-start"><?php echo $st['done'] ? 'Запустить заново' : ($st['step'] || $st['index'] ? 'Продолжить' : 'Начать импорт'); ?></button>
