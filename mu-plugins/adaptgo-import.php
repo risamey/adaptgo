@@ -929,3 +929,20 @@ function ag_import_screen(): void
     </script>
     <?php
 }
+
+/* Одинаковые адреса у товаров: WordPress открывает только один из них. Разводим один раз после импорта. */
+add_action('adaptgo_images_tick', function () {
+    if (get_option('adaptgo_slugs_fixed')) {
+        return;
+    }
+    global $wpdb;
+    $dups = $wpdb->get_col("SELECT post_name FROM {$wpdb->posts} WHERE post_type = 'product' AND post_status IN ('publish','draft') AND post_name <> '' GROUP BY post_name HAVING COUNT(*) > 1");
+    foreach ($dups as $slug) {
+        $ids = $wpdb->get_col($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_type = 'product' AND post_name = %s AND post_status IN ('publish','draft') ORDER BY post_status DESC, ID", $slug));
+        foreach (array_slice($ids, 1) as $id) { // опубликованный остаётся с прежним адресом
+            $wpdb->update($wpdb->posts, ['post_name' => mb_substr($slug, 0, 180) . '-' . $id], ['ID' => $id]);
+            clean_post_cache((int) $id);
+        }
+    }
+    update_option('adaptgo_slugs_fixed', count($dups) ?: 'ok', false);
+}, 5);
