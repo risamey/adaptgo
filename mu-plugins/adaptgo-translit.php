@@ -22,22 +22,30 @@ function adaptgo_translit(string $s): string
 }
 
 /**
- * Два транслитератора одновременно нельзя: разные таблицы дают разные ключи атрибутов,
- * и WooCommerce бесконечно пересохраняет вариативный товар (кончается память).
- * Если активен плагин Cyr-To-Lat — работает он, этот файл молчит.
+ * Два транслитератора с разными таблицами недопустимы: ключи атрибутов не сходятся,
+ * и WooCommerce бесконечно пересохраняет вариативный товар (кончается память, страница 500).
+ *
+ * Cyr-To-Lat переводит ключи только в админке, а на витрине — нет, и получается то же несовпадение.
+ * Поэтому: если он активен, везде используем ЕГО таблицу; если нет — свою.
  */
-function adaptgo_translit_enabled(): bool
+function adaptgo_translit_any(string $s): string
 {
-    return !defined('CYR_TO_LAT_VERSION');
+    if (function_exists('cyr_to_lat')) {
+        $main = cyr_to_lat();
+        if (is_object($main) && method_exists($main, 'transliterate')) {
+            return (string) $main->transliterate($s);
+        }
+    }
+    return adaptgo_translit($s);
 }
 
 add_filter('sanitize_title', function ($title, $raw = '', $context = 'save') {
-    if (adaptgo_translit_enabled() && $context === 'save' && preg_match('/[\x{0400}-\x{04FF}]/u', (string) $title)) {
-        $title = adaptgo_translit((string) $title);
+    if ($context === 'save' && preg_match('/[\x{0400}-\x{04FF}]/u', (string) $title)) {
+        $title = adaptgo_translit_any((string) $title);
     }
     return $title;
 }, 9, 3);
 
 add_filter('sanitize_file_name', function ($name) {
-    return adaptgo_translit_enabled() && preg_match('/[\x{0400}-\x{04FF}]/u', $name) ? adaptgo_translit($name) : $name;
+    return preg_match('/[\x{0400}-\x{04FF}]/u', $name) ? adaptgo_translit_any($name) : $name;
 }, 9);

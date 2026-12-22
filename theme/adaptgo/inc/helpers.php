@@ -113,6 +113,7 @@ function adaptgo_btn($link, string $class, string $icon = 'arrow', string $icon_
     if (empty($link['url']) || empty($link['title'])) {
         return '';
     }
+    $link['url'] = adaptgo_own_url($link['url']);
     $target = !empty($link['target']) ? ' target="_blank" rel="noopener"' : '';
     $svg = $icon ? adaptgo_icon($icon, $icon_class) : '';
     return sprintf('<a class="%s" href="%s"%s>%s%s</a>', esc_attr($class), esc_url($link['url']), $target, esc_html($link['title']), $svg);
@@ -123,5 +124,12 @@ function adaptgo_btn($link, string $class, string $icon = 'arrow', string $icon_
  */
 function adaptgo_lines($text): array
 {
-    return array_values(array_filter(array_map('trim', preg_split('/\R/', (string) $text))));
+    return array_values(array_filter(array_map('trim', preg_split('/\R/u', (string) $text) ?: [])));
+}
+
+/** Ссылка на свой сайт — всегда с тем же протоколом, что у сайта (в базе могли остаться http://). */
+function adaptgo_own_url(string $url): string
+{
+    $host = wp_parse_url(home_url(), PHP_URL_HOST);
+    return wp_parse_url($url, PHP_URL_HOST) === $host ? set_url_scheme($url, wp_parse_url(home_url(), PHP_URL_SCHEME)) : $url;
 }

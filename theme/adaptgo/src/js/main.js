@@ -389,7 +389,7 @@
   }
 
   function setCartCount(n, bump) {
-    store('adaptgo-cart', String(n));
+    n = parseInt(n, 10) || 0;
     $$('[data-cart-count]').forEach(function (b) {
       b.textContent = n;
       b.hidden = !n;
@@ -399,28 +399,61 @@
     if (link) link.setAttribute('aria-label', n ? 'Корзина, товаров: ' + n : 'Корзина');
   }
 
+  // Избранное и сравнение хранятся в браузере посетителя
+  function savedList(kind) {
+    try { return JSON.parse(store('adaptgo-' + kind) || '[]') || []; } catch (e) { return []; }
+  }
+  function markToggles(root) {
+    ['fav', 'compare'].forEach(function (kind) {
+      var list = savedList(kind);
+      $$('[data-toggle="' + kind + '"]', root).forEach(function (b) {
+        b.setAttribute('aria-pressed', list.indexOf(b.dataset.id) > -1 ? 'true' : 'false');
+      });
+    });
+  }
+
+  function addToCart(btn, data) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    var body = new FormData();
+    Object.keys(data).forEach(function (k) { body.append(k, data[k]); });
+    fetch('/?wc-ajax=add_to_cart', { method: 'POST', body: body, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r || r.error) { toast('Не получилось добавить: товара может не быть в наличии', false); return; }
+        if (r.fragments) setCartCount(r.fragments.ag_count, true);
+        toast('Товар добавлен в корзину');
+        if (btn.classList.contains('btn')) {
+          if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+          btn.classList.add('is-done');
+          btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Добавлено';
+          clearTimeout(btn._t);
+          btn._t = setTimeout(function () { btn.classList.remove('is-done'); btn.innerHTML = btn.dataset.label; }, 1800);
+        }
+      })
+      .catch(function () { toast('Нет связи с сайтом. Попробуйте ещё раз', false); })
+      .then(function () { btn.disabled = false; btn.removeAttribute('aria-busy'); });
+  }
+
   function initCartButtons() {
-    var saved = parseInt(store('adaptgo-cart'), 10);
-    if (saved) setCartCount(saved);
+    markToggles();
     document.addEventListener('click', function (e) {
       var add = e.target.closest('[data-add-to-cart]');
       if (add) {
-        var n = (parseInt(store('adaptgo-cart'), 10) || 0) + 1;
-        setCartCount(n, true);
-        toast('Товар добавлен в корзину');
-        if (add.classList.contains('btn')) {
-          if (!add.dataset.label) add.dataset.label = add.innerHTML;
-          add.classList.add('is-done');
-          add.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Добавлено';
-          clearTimeout(add._t);
-          add._t = setTimeout(function () { add.classList.remove('is-done'); add.innerHTML = add.dataset.label; }, 1800);
-        }
+        e.preventDefault();
+        var form = add.closest('[data-buy]');
+        var vid = form && $('[data-variation-id]', form);
+        var id = vid ? vid.value : add.dataset.addToCart;
+        if (id && id !== '0') addToCart(add, { product_id: id, quantity: 1 });
         return;
       }
       var tg = e.target.closest('[data-toggle]');
       if (tg) {
-        var on = tg.getAttribute('aria-pressed') !== 'true';
-        tg.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var kind = tg.dataset.toggle, list = savedList(kind), i = list.indexOf(tg.dataset.id);
+        if (i > -1) list.splice(i, 1); else list.push(tg.dataset.id);
+        store('adaptgo-' + kind, JSON.stringify(list.slice(-200)));
+        markToggles();
       }
     });
   }
@@ -495,7 +528,6 @@
       lastFocus && lastFocus.focus && lastFocus.focus();
     }
 
-    opener && opener.addEventListener('click', open);
     $$('[data-sheet-close]').forEach(function (b) { b.addEventListener('click', function () { close(); }); });
     sheet.addEventListener('keydown', function (e) {
       if (!isOpen) return;
@@ -528,32 +560,91 @@
     var handle = $('[data-sheet-handle]');
     handle && handle.addEventListener('click', function () { close(); });
 
-    // Счётчик выбранных фильтров
-    var form = $('#filters-form');
-    var counter = $('[data-filters-count]');
-    function count() {
+    // Фильтры применяются сразу: подгружаем раздел и меняем только список
+    var form = $('[data-filters]');
+    var timer = 0;
+    function url() {
+      var q = new URLSearchParams();
+      new FormData(form).forEach(function (v, k) { if (v !== '') q.append(k, v); });
+      var s = q.toString();
+      return form.action + (s ? (form.action.indexOf('?') > -1 ? '&' : '?') + s : '');
+    }
+    function apply() {
       var n = $$('input[type="checkbox"]:checked', form).length;
       $$('input[type="number"]', form).forEach(function (i) { if (i.value) n++; });
-      if (counter) counter.textContent = n;
+      $$('[data-filters-count]').forEach(function (c) { c.textContent = n; });
+      loadCatalog(url(), false);
     }
-    form && form.addEventListener('input', count);
-    form && form.addEventListener('reset', function () { setTimeout(count, 0); });
+    if (form) {
+      form.addEventListener('change', function () { clearTimeout(timer); timer = setTimeout(apply, 250); });
+      form.addEventListener('submit', function (e) { e.preventDefault(); clearTimeout(timer); apply(); });
+      document.addEventListener('change', function (e) {
+        if (!e.target.matches('[data-sort]')) return;
+        var h = $('input[name="orderby"]', form);
+        if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'orderby'; form.prepend(h); }
+        h.value = e.target.value;
+        apply();
+      });
+    }
+    // Кнопка «Фильтры» приходит заново вместе со списком
+    document.addEventListener('click', function (e) {
+      if (e.target.closest('[data-sheet-open]')) { opener = e.target.closest('[data-sheet-open]'); open(); }
+      var more = e.target.closest('[data-more]');
+      if (more) { e.preventDefault(); loadCatalog(more.href, true); }
+    });
+    window.addEventListener('popstate', function () { location.reload(); });
   }
 
-  function initView() {
+  /* Подгрузка каталога: фильтры, сортировка, «Показать ещё» */
+  var catalogReq = 0;
+  function loadCatalog(href, append) {
+    var box = $('[data-catalog-content]');
+    if (!box) { location.href = href; return; }
+    var id = ++catalogReq;
+    box.setAttribute('aria-busy', 'true');
+    fetch(href, { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (html) {
+        if (id !== catalogReq) return;
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var fresh = $('[data-catalog-content]', doc);
+        if (!fresh) throw 0;
+        if (append) {
+          var list = $('[data-products]', box);
+          $$('[data-products] > *', fresh).forEach(function (n) { list.appendChild(n); });
+          var pg = $('[data-pagination]', box), np = $('[data-pagination]', fresh);
+          if (pg && np) pg.replaceWith(np); else if (pg) pg.remove();
+        } else {
+          box.innerHTML = fresh.innerHTML;
+          ['.page-head__count', '[data-filters-total]'].forEach(function (s) {
+            var a = $(s), b = $(s, doc);
+            if (a && b) a.textContent = b.textContent;
+          });
+          history.pushState(null, '', href);
+        }
+        applyView();
+        markToggles(box);
+      })
+      .catch(function () { if (id === catalogReq) location.href = href; })
+      .then(function () { if (id === catalogReq) box.removeAttribute('aria-busy'); });
+  }
+
+  function applyView() {
     var list = $('[data-products]');
     if (!list) return;
-    var btns = $$('[data-view]');
-    btns.forEach(function (b) {
-      b.addEventListener('click', function () {
-        var isList = b.dataset.view === 'list';
-        list.classList.toggle('products--list', isList);
-        btns.forEach(function (x) {
-          var on = x === b;
-          x.setAttribute('aria-pressed', on ? 'true' : 'false');
-          x.classList.toggle('icon-btn--white', !on);
-        });
-      });
+    var isList = store('adaptgo-view') === 'list';
+    list.classList.toggle('products--list', isList);
+    $$('[data-view]').forEach(function (x) {
+      var on = (x.dataset.view === 'list') === isList;
+      x.setAttribute('aria-pressed', on ? 'true' : 'false');
+      x.classList.toggle('icon-btn--white', !on);
+    });
+  }
+  function initView() {
+    applyView();
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-view]');
+      if (b) { store('adaptgo-view', b.dataset.view); applyView(); }
     });
   }
 
@@ -567,26 +658,40 @@
     // Галерея + миниатюры
     var main = null;
     if (window.Swiper && $('[data-gallery]')) {
-      var thumbs = new Swiper('[data-gallery-thumbs]', {
+      var thumbs = $('[data-gallery-thumbs]') && new Swiper('[data-gallery-thumbs]', {
         slidesPerView: 'auto', spaceBetween: 8, watchSlidesProgress: true, freeMode: true
       });
       main = new Swiper('[data-gallery]', {
         spaceBetween: 16, speed: 450, grabCursor: true,
         keyboard: { enabled: true, onlyInViewport: true },
-        thumbs: { swiper: thumbs },
+        thumbs: thumbs ? { swiper: thumbs } : undefined,
         a11y: { prevSlideMessage: 'Предыдущее фото', nextSlideMessage: 'Следующее фото' }
       });
     }
 
-    // Цена от выбранного размера
-    var base = parseInt(root.dataset.basePrice, 10);
-    var priceEl = $('[data-price]', root);
-    $$('input[name="size"]', root).forEach(function (r) {
-      r.addEventListener('change', function () {
-        priceEl.textContent = rub(base + (parseInt(r.dataset.extra, 10) || 0));
-        priceEl.classList.remove('is-changing'); void priceEl.offsetWidth; priceEl.classList.add('is-changing');
-      });
-    });
+    // Варианты: цена, старая цена и доступность по выбранному сочетанию
+    var dataEl = $('[data-variations]', root);
+    if (dataEl) {
+      var variations = JSON.parse(dataEl.textContent);
+      var priceEl = $('[data-price]', root), oldEl = $('[data-old-price]', root);
+      var idEl = $('[data-variation-id]', root), btn = $('[data-add-to-cart]', root);
+      var form = $('[data-buy]', root);
+      var names = [];
+      $$('[data-option]', form).forEach(function (o) { if (names.indexOf(o.name) < 0) names.push(o.name); });
+      var pick = function (first) {
+        var fd = new FormData(form);
+        var want = names.map(function (n) { return fd.get(n); }).join('\u0001');
+        var v = variations.filter(function (x) { return x[1].join('\u0001') === want; })[0];
+        idEl.value = v ? v[0] : '';
+        priceEl.textContent = v ? v[2] : 'Нет такого варианта';
+        oldEl.textContent = v ? v[3] : '';
+        oldEl.hidden = !(v && v[3]);
+        if (btn) btn.disabled = !(v && v[4]);
+        if (!first) { priceEl.classList.remove('is-changing'); void priceEl.offsetWidth; priceEl.classList.add('is-changing'); }
+      };
+      form.addEventListener('change', function (e) { if (e.target.matches('[data-option]')) pick(false); });
+      pick(true);
+    }
 
     // Лайтбокс: раскрывается из кнопки, закрывается в неё же
     var dlg = $('[data-lightbox]');
@@ -624,7 +729,7 @@
     }
     var zoomBtn = $('[data-lightbox-open]');
     zoomBtn && zoomBtn.addEventListener('click', function () { openLb(zoomBtn); });
-    $$('.gallery__slide', root).forEach(function (s) { s.addEventListener('click', function () { openLb(s); }); });
+    if (dlg) $$('.gallery__slide', root).forEach(function (s) { s.addEventListener('click', function () { openLb(s); }); });
     if (dlg) {
       $('[data-lightbox-close]', dlg).addEventListener('click', closeLb);
       dlg.addEventListener('cancel', function (e) { e.preventDefault(); closeLb(); });
@@ -689,128 +794,98 @@
   }
 
   /* ------------------------------------------------------------------
-     Корзина и оформление: пересчёт сумм
+     Корзина: каждое изменение сразу считает сервер
      ------------------------------------------------------------------ */
-  function plural(n, forms) {
-    var a = n % 10, b = n % 100;
-    if (a === 1 && b !== 11) return forms[0];
-    if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return forms[1];
-    return forms[2];
-  }
-
-  function initSummary() {
-    var summary = $('[data-summary]');
-    if (!summary) return;
-    var cartRoot = $('[data-cart]');
-    var checkout = $('[data-checkout]');
-
-    function goods() {
-      if (!cartRoot) return null;
-      var sum = 0, qty = 0;
-      $$('[data-cart-item]', cartRoot).forEach(function (it) {
-        var p = parseInt(it.dataset.price, 10);
-        var q = parseInt($('.stepper__value', it).value, 10) || 1;
-        sum += p * q; qty += q;
-        $('[data-item-sum]', it).textContent = rub(p * q);
-        $('[data-item-unit]', it).hidden = q < 2;
-      });
-      return { sum: sum, qty: qty };
+  function initCart() {
+    if (!$('[data-cart]')) return;
+    var timer = 0, req = 0;
+    function swap(p) {
+      var id = ++req, box = $('[data-cart]');
+      box.setAttribute('aria-busy', 'true');
+      p.then(function (r) { return r.text(); }).then(function (html) {
+        if (id !== req) return;
+        var fresh = $('[data-cart]', new DOMParser().parseFromString(html, 'text/html'));
+        if (!fresh) { location.reload(); return; }
+        $('[data-cart]').replaceWith(fresh);
+        var n = $('[data-cart-total]', fresh);
+        setCartCount(n ? n.dataset.cartTotal : 0);
+        markToggles(fresh);
+      }).catch(function () { location.reload(); });
     }
+    function update(extra) {
+      var form = $('form[data-cart]');
+      if (!form) return;
+      var fd = new FormData(form);
+      fd.append(extra || 'update_cart', '1');
+      swap(fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' }));
+    }
+    function later() { clearTimeout(timer); timer = setTimeout(update, 450); }
 
-    var baseGoods = parseInt($('[data-sum-goods]', summary).textContent.replace(/\D/g, ''), 10) || 0;
-
-    function recalc() {
-      var g = goods();
-      var goodsSum = g ? g.sum : baseGoods;
-      if (g) {
-        $('[data-sum-qty]', summary).textContent = g.qty;
-        $('[data-sum-goods]', summary).textContent = rub(g.sum);
-        var head = $('[data-cart-head]');
-        if (head) head.textContent = g.qty ? g.qty + ' ' + plural(g.qty, ['товар', 'товара', 'товаров']) : 'Корзина пуста';
-        setCartCount(g.qty);
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-cart] [data-step]');
+      if (b) {
+        var st = b.closest('[data-stepper]'), input = $('.stepper__value', st), max = parseInt(input.max, 10) || 99;
+        input.value = Math.min(max, Math.max(1, (parseInt(input.value, 10) || 1) + parseInt(b.dataset.step, 10)));
+        $('[data-step="-1"]', st).disabled = input.value <= 1;
+        $('[data-step="1"]', st).disabled = input.value >= max;
+        later();
+        return;
       }
-      var extra = 0;
-      $$('[data-addon]:checked').forEach(function (c) { extra += parseInt(c.dataset.addon, 10); });
-      var extraRow = $('[data-sum-extra-row]', summary);
-      extraRow.hidden = !extra;
-      $('[data-sum-extra]', summary).textContent = rub(extra);
-
-      var delivery = 0;
-      if (checkout) {
-        var d = $('input[name="delivery"]:checked', checkout);
-        var val = d ? d.dataset.delivery : '0';
-        var label;
-        if (val === 'manager') { label = 'По согласованию'; delivery = 0; }
-        else { delivery = parseInt(val, 10) || 0; label = delivery ? (d.hasAttribute('data-delivery-from') ? 'от ' : '') + rub(delivery) : 'Бесплатно'; }
-        $('[data-sum-delivery]', summary).textContent = label;
-        var addr = $('[data-address]', checkout);
-        var pickup = d && d.hasAttribute('data-pickup');
-        addr.hidden = pickup;
-        $$('input', addr).forEach(function (i) { if (i.name === 'address') i.required = !pickup; });
-      }
-      $('[data-sum-total]', summary).textContent = rub(goodsSum + extra + delivery);
-    }
-
-    document.addEventListener('change', function (e) {
-      if (e.target.matches('[data-addon], input[name="delivery"]')) recalc();
-    });
-
-    if (cartRoot) {
-      cartRoot.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-step]');
-        if (b) {
-          var input = $('.stepper__value', b.closest('[data-stepper]'));
-          input.value = Math.min(99, Math.max(1, (parseInt(input.value, 10) || 1) + parseInt(b.dataset.step, 10)));
-          $('[data-step="-1"]', b.closest('[data-stepper]')).disabled = input.value <= 1;
-          recalc();
-          return;
-        }
-        var rm = e.target.closest('[data-cart-remove]');
-        if (rm) {
-          var item = rm.closest('[data-cart-item]');
-          item.classList.add('is-removing');
-          setTimeout(function () { item.remove(); recalc(); }, reduceMotion.matches ? 0 : 300);
-        }
-      });
-      cartRoot.addEventListener('input', function (e) {
-        if (e.target.matches('.stepper__value')) {
-          var v = parseInt(e.target.value, 10);
-          if (v > 99) e.target.value = 99;
-          $('[data-step="-1"]', e.target.closest('[data-stepper]')).disabled = !(v > 1);
-          recalc();
-        }
-      });
-      cartRoot.addEventListener('change', function (e) {
-        if (e.target.matches('.stepper__value') && !(parseInt(e.target.value, 10) >= 1)) { e.target.value = 1; recalc(); }
-      });
-      var clear = $('[data-cart-clear]');
-      clear && clear.addEventListener('click', function () {
-        $$('[data-cart-item]', cartRoot).forEach(function (i) { i.remove(); });
-        recalc();
-      });
-    }
-
-    if (checkout) {
-      var form = $('#checkout-form');
-      form.addEventListener('submit', function (e) {
+      var rm = e.target.closest('[data-cart-remove]');
+      if (rm) {
         e.preventDefault();
-        var bad = $$(':invalid', form).filter(function (i) { return i.offsetParent !== null; })[0];
-        if (bad) { bad.focus(); bad.reportValidity(); return; }
-        toast('Заказ оформлен — демо, без отправки', false);
-      });
-    }
-    recalc();
+        rm.closest('[data-cart-item]').classList.add('is-removing');
+        swap(fetch(rm.href, { credentials: 'same-origin' }));
+        return;
+      }
+      if (e.target.closest('[data-cart-clear]')) { e.preventDefault(); update('ag_clear_cart'); }
+    });
+    document.addEventListener('change', function (e) {
+      if (e.target.matches('[data-cart] .stepper__value')) {
+        var v = parseInt(e.target.value, 10);
+        e.target.value = Math.min(parseInt(e.target.max, 10) || 99, v >= 1 ? v : 1);
+        later();
+      } else if (e.target.matches('[data-cart] [data-service]')) later();
+    });
+    document.addEventListener('submit', function (e) {
+      if (e.target.matches('[data-cart]')) { e.preventDefault(); update(); }
+    });
   }
 
-  /* Форма обратной связи (демо) */
+  /* Оформление: пересчёт и отправка — штатные WooCommerce, здесь адрес и услуги */
+  function initCheckout() {
+    var form = $('[data-checkout]');
+    if (!form) return;
+    form.addEventListener('change', function (e) {
+      if (e.target.matches('.shipping_method')) {
+        var addr = $('[data-address]', form);
+        var pickup = e.target.value.indexOf('local_pickup') === 0;
+        addr.hidden = pickup;
+      }
+      if (e.target.matches('[data-service]') && window.jQuery) window.jQuery(document.body).trigger('update_checkout');
+    });
+  }
+
+  /* Форма связи */
   function initFeedback() {
     var f = $('[data-feedback]');
     if (!f) return;
+    var err = $('.form-card__error', f), btn = $('button[type="submit"]', f);
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!f.checkValidity()) { var bad = $(':invalid', f); bad && bad.focus(); f.reportValidity(); return; }
-      f.classList.add('is-sent');
-      f.reset();
+      err.hidden = true;
+      btn.disabled = true;
+      fetch(f.action, { method: 'POST', body: new FormData(f), credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          if (!r.success) { err.textContent = r.data || 'Не получилось отправить сообщение.'; err.hidden = false; return; }
+          f.classList.add('is-sent');
+          f.reset();
+          $('.form-card__status', f).scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+        })
+        .catch(function () { err.textContent = 'Нет связи с сайтом. Попробуйте ещё раз или позвоните нам.'; err.hidden = false; })
+        .then(function () { btn.disabled = false; });
     });
   }
 
@@ -826,7 +901,8 @@
     initFilters();
     initView();
     initProduct();
-    initSummary();
+    initCart();
+    initCheckout();
     initFeedback();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

@@ -32,7 +32,7 @@ if ($brands) : ?>
         $img = wp_get_attachment_image((int) $b['logo'], 'medium', false, ['alt' => $b['name'] ?? '', 'loading' => 'lazy']); ?>
       <li>
         <?php if (!empty($b['url'])) : ?>
-          <a class="brand-card" href="<?php echo esc_url($b['url']); ?>" aria-label="Товары <?php echo esc_attr($b['name'] ?? ''); ?>"><?php echo $img; ?></a>
+          <a class="brand-card" href="<?php echo esc_url(adaptgo_own_url($b['url'])); ?>" aria-label="Товары <?php echo esc_attr($b['name'] ?? ''); ?>"><?php echo $img; ?></a>
         <?php else : ?>
           <span class="brand-card"><?php echo $img; ?></span>
         <?php endif; ?>

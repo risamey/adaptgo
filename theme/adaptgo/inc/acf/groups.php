@@ -30,6 +30,14 @@ add_action('acf/init', function () {
             ag_text('messengers', 'Мессенджеры (строка в мобильном меню)', ['instructions' => 'Например: WhatsApp, Telegram: +7 906 352 20 60']),
             ag_text('email', 'Email'),
             ag_textarea('address', 'Адрес'),
+            ag_text('mobile', 'Мобильный для мессенджеров'),
+            ag_text('whatsapp_url', 'Ссылка на WhatsApp', ['instructions' => 'Пусто — кнопка не показывается']),
+            ag_text('telegram_url', 'Ссылка на Telegram', ['instructions' => 'Пусто — кнопка не показывается']),
+            ag_repeater('services_paid', 'Платные услуги к заказу', [
+                ag_text('title', 'Название'),
+                ag_f('number', 'price', 'Цена, ₽', ['min' => 0]),
+                ag_f('select', 'where', 'Где предлагать', ['choices' => ['cart' => 'В корзине и при оформлении', 'checkout' => 'Только при оформлении'], 'default_value' => 'cart']),
+            ], ['layout' => 'table', 'button_label' => 'Добавить услугу']),
             ag_text('tagline', 'Подпись в шапке'),
             ag_text('footer_about', 'Текст под логотипом в подвале'),
         ],
@@ -40,9 +48,13 @@ add_action('acf/init', function () {
     acf_add_local_field_group([
         'key'      => 'group_ag_product',
         'title'    => 'AdaptGo: товар',
-        'position' => 'side',
         'fields'   => [
             ag_f('true_false', 'cert_eligible', 'Можно купить по электронному сертификату', ['ui' => 1]),
+            ag_textarea('kit', 'Комплектация (каждый пункт с новой строки)', ['rows' => 5]),
+            ag_repeater('docs', 'Документация', [
+                ag_text('title', 'Название'),
+                ag_f('file', 'file', 'Файл', ['return_format' => 'id']),
+            ], ['layout' => 'table', 'button_label' => 'Добавить документ']),
         ],
         'location' => [[['param' => 'post_type', 'operator' => '==', 'value' => 'product']]],
     ]);

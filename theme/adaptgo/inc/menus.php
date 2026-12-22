@@ -20,6 +20,7 @@ add_filter('nav_menu_item_id', function ($id, $item, $args) {
 add_filter('nav_menu_link_attributes', function ($atts, $item, $args) {
     if (($args->theme_location ?? '') === 'header') {
         $atts['class'] = 'menu__link';
+        $atts['href'] = adaptgo_own_url($atts['href'] ?? '#');
     }
     return $atts;
 }, 10, 3);

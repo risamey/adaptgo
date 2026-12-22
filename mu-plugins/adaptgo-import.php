@@ -491,6 +491,11 @@ function ag_images_run(): void
             $att ? $atts[$n] = $att : $missing++;
         }
         ag_import_cleanup($files);
+        // Картинки старого сайта внутри описания (в галерею не идут)
+        preg_match_all('~adaptgo\.ru/image/([^"\'\s?]+)~i', (string) get_post_field('post_content', $id), $inline);
+        foreach (array_unique($inline[1]) as $path) {
+            ag_import_media(rawurldecode($path), $id, get_the_title($id));
+        }
         if ($atts) {
             set_post_thumbnail($id, $atts[array_key_first($atts)]);
             update_post_meta($id, '_product_image_gallery', implode(',', array_slice(array_values($atts), 1)));
