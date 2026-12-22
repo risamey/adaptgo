@@ -364,7 +364,7 @@ final class Adaptgo_Description
             $v = self::plain($b['html'], true);
             $colon = str_ends_with($k, ':');
             $marked = $a['t'] === 'h' || !empty($a['bold']);
-            if (mb_strlen($k) > 60 || preg_match('~^\d.*размер|размер\s*№?\s*\d~iu', $k) || preg_match(self::TITLES, $k) || str_ends_with($v, ':') || mb_strlen($v) > ($colon ? 80 : 60) || !preg_match('~\p{L}{3}~u', $k)
+            if (mb_strlen($k) > 60 || preg_match('~^\d.*размер|размер\s*№?\s*\d~iu', $k) || (!$colon && preg_match(self::TITLES, $k)) || str_ends_with($v, ':') || mb_strlen($v) > ($colon ? 80 : 60) || !preg_match('~\p{L}{3}~u', $k)
                 || (!$colon && (!$marked || $b['t'] === 'h' || !empty($b['bold']) || preg_match('~[.!;]$~u', $k)))) {
                 return [];
             }
