@@ -15,7 +15,7 @@ function adaptgo_menu_terms(): array
 /** Правая часть меню: популярные товары и быстрый выбор. */
 function adaptgo_menu_pane(WP_Term $term): string
 {
-    $key = 'ag_menu_' . $term->term_id . '_' . WC_Cache_Helper::get_transient_version('product');
+    $key = 'ag_menu2_' . $term->term_id . '_' . WC_Cache_Helper::get_transient_version('product');
     $html = get_transient($key);
     if (is_string($html)) {
         return $html;
@@ -60,7 +60,7 @@ function adaptgo_menu_pane(WP_Term $term): string
                 continue;
             } ?>
           <a class="mini-card" href="<?php echo esc_url($p->get_permalink()); ?>">
-            <span class="mini-card__media"><?php echo $p->get_image('woocommerce_thumbnail', ['alt' => '', 'loading' => 'eager']); ?></span>
+            <span class="mini-card__media"><?php echo $p->get_image('woocommerce_thumbnail', ['alt' => '', 'loading' => 'lazy']); ?></span>
             <span class="mini-card__title"><?php echo esc_html($p->get_name()); ?></span>
             <span class="mini-card__price"><?php echo esc_html(adaptgo_price($p)['text']); ?></span>
           </a>

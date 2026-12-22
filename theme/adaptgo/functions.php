@@ -15,6 +15,7 @@ require ADAPTGO_DIR . '/inc/acf/pages.php';
 require ADAPTGO_DIR . '/inc/forms.php';
 require ADAPTGO_DIR . '/inc/seed.php';
 require ADAPTGO_DIR . '/inc/seed-pages.php';
+require ADAPTGO_DIR . '/inc/seed-updates.php';
 require ADAPTGO_DIR . '/inc/cf7.php';
 require ADAPTGO_DIR . '/inc/assistant.php';
 

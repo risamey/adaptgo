@@ -6,13 +6,13 @@
  */
 defined('ABSPATH') || exit;
 
-const ADAPTGO_CF7_VERSION = 1;
+const ADAPTGO_CF7_VERSION = 2;
 
 add_filter('wpcf7_load_js', '__return_false');
 add_filter('wpcf7_load_css', '__return_false');
 add_filter('wpcf7_autop_or_not', '__return_false');
 
-/** ID формы по роли: question | quote. */
+/** ID формы по роли: question | quote | general. */
 function adaptgo_cf7_id(string $role): int
 {
     $id = (int) (get_option('adaptgo_cf7_forms', [])[$role] ?? 0);
@@ -72,6 +72,17 @@ add_action('wp_loaded', function () {
     }
     if (empty($forms['quote'])) {
         $forms['quote'] = $make('Индивидуальное ценовое предложение', 'Запрос цены', 'p', 'Например, сколько штук нужно и к какому сроку', 'Комментарий', false, 'Отправить запрос', 'Запрос отправлен');
+    }
+    if (empty($forms['general'])) {
+        $forms['general'] = $make('Вопрос с сайта', 'Вопрос с сайта', 'g', 'Например, какая коляска подойдёт для дома', 'Вопрос', true, 'Отправить вопрос', 'Вопрос отправлен');
+        // Здесь вместо товара — откуда задали вопрос
+        $form = WPCF7_ContactForm::get_instance($forms['general']);
+        $props = $form->get_properties();
+        $props['form'] = str_replace('[hidden product-id][hidden product-options]', '[hidden topic]', $props['form']);
+        $props['mail']['subject'] = 'Вопрос с сайта: [your-name]';
+        $props['mail']['body'] = "Имя: [your-name]\nТелефон: [your-phone]\n\nВопрос:\n[your-message]\n\nГде задали: [topic]\nСтраница: [_url]\n\nСогласие на обработку персональных данных: получено [_date] [_time]";
+        $form->set_properties($props);
+        $form->save();
     }
     update_option('adaptgo_cf7_forms', $forms, true);
     update_option('adaptgo_cf7_version', ADAPTGO_CF7_VERSION, true);

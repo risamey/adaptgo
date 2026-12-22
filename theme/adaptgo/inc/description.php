@@ -297,8 +297,9 @@ final class Adaptgo_Description
         $cand = [];
         foreach ($blocks as $i => $b) {
             $text = isset($b['html']) && in_array($b['t'], ['h', 'p'], true) ? self::plain($b['html']) : '';
-            $before_list = isset($blocks[$i + 1]['items']) && mb_strlen($text) <= 80 && preg_match('~^[\p{Lu}\d]~u', $text) && !str_contains($b['html'], '<br>');
-            $before_list = $before_list || (mb_strlen($text) <= 70 && !str_contains($b['html'], '<br>') && preg_match(self::TITLES, $text));
+            $single = $text !== '' && !str_contains($b['html'], '<br>');
+            $before_list = $single && isset($blocks[$i + 1]['items']) && mb_strlen($text) <= 80 && preg_match('~^[\p{Lu}\d]~u', $text);
+            $before_list = $before_list || ($single && mb_strlen($text) <= 70 && preg_match(self::TITLES, $text));
             $cand[$i] = $text !== '' && $i < $n - 1 && ($b['t'] === 'h' || !empty($b['bold']) || $before_list) && self::titleish($text);
         }
         for ($i = 0; $i < $n; $i++) {
