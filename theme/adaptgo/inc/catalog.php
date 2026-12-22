@@ -337,7 +337,7 @@ function adaptgo_old_image(string $path): int
 
 /**
  * Готовит описание со старого сайта: свои картинки — из медиатеки, чужие убираем
- * (они грузились бы с посторонних, в том числе зарубежных серверов), таблицы — с прокруткой.
+ * (они грузились бы с посторонних, в том числе зарубежных серверов), разметку собираем заново.
  */
 function adaptgo_description(string $html): string
 {
@@ -361,14 +361,7 @@ function adaptgo_description(string $html): string
     }, $html);
     // Ссылки на старый домен — на новый (старые адреса сработают через редиректы)
     $html = (string) preg_replace('~(href=["\'])https?://(?:www\.)?adaptgo\.ru/~i', '$1' . esc_url(home_url('/')), $html);
-    // Шрифты и цвета старого редактора
-    $html = (string) preg_replace('~</?font\b[^>]*>~i', '', $html);
-    $html = (string) preg_replace('~\s(?:style|face|color|bgcolor|width|height|align|valign|border|cellpadding|cellspacing)=("[^"]*"|\'[^\']*\')~i', '', $html);
-    // H1 на странице один — название товара
-    $html = (string) preg_replace(['~<h1\b[^>]*>~i', '~</h1>~i'], ['<h2>', '</h2>'], $html);
-    $html = (string) preg_replace('~<table\b.*?</table>~is', '<div class="table-wrap">$0</div>', $html);
-    $html = (string) preg_replace('~<(p|b|strong|h2|h3|a|figure)\b[^>]*>(\s|&nbsp;|<br\s*/?>)*</\1>~i', '', $html);
-    return wp_kses(wpautop($html), 'post', array_merge(wp_allowed_protocols(), ['data']));
+    return wp_kses(Adaptgo_Description::format($html), 'post', array_merge(wp_allowed_protocols(), ['data']));
 }
 
 
