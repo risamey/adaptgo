@@ -61,7 +61,7 @@ jobs:
           set cmd:fail-exit yes
           set xfer:use-temp-file yes
           set xfer:temp-file-name .in.*
-          mirror --reverse --overwrite --only-newer --delete --parallel=4 --verbose \
+          mirror --reverse --overwrite --only-newer --delete --delete-first --parallel=4 --verbose \
             --exclude-glob src/ --exclude-glob node_modules/ \
             ./theme/adaptgo/ ${FTP_DIR}wp-content/themes/adaptgo/
           mirror --reverse --overwrite --only-newer --parallel=4 --verbose \
