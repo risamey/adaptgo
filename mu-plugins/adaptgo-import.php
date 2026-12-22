@@ -435,6 +435,24 @@ function ag_images_run(): void
     // Только размеры, которые использует тема: на 6,8 тыс. фото это экономит гигабайты
     add_filter('intermediate_image_sizes_advanced', fn($sizes) => array_diff_key($sizes, ['medium' => 1, 'medium_large' => 1, '1536x1536' => 1, '2048x2048' => 1]));
 
+    // Версия до проверки квоты могла пометить товары «готовыми» без фото — возвращаем в очередь
+    if (!get_option('adaptgo_images_requeued')) {
+        $wpdb->query("DELETE FROM {$wpdb->postmeta} WHERE meta_key = '_ag_images_ok' AND meta_value = 'partial'");
+        wp_cache_flush();
+        update_option('adaptgo_images_requeued', 1, false);
+    }
+    // Места нет — ничего не качаем, проверяем снова через 5 минут
+    if (!ag_disk_ok()) {
+        $is['error'] = 'на хостинге нет места для картинок';
+        $is['disk'] = ag_disk_test();
+        $is['last'] = time();
+        $is['retry_at'] = time() + 5 * MINUTE_IN_SECONDS;
+        update_option('adaptgo_images_state', $is, false);
+        $wpdb->query("SELECT RELEASE_LOCK('adaptgo_images')");
+        return;
+    }
+    $is['error'] = $is['disk'] = '';
+
     $deadline = microtime(true) + 45;
     $GLOBALS['ag_media_error'] = '';
     $fails = 0;
@@ -515,6 +533,15 @@ function ag_images_run(): void
         wp_clear_scheduled_hook('adaptgo_images_tick');
     }
     $wpdb->query("SELECT RELEASE_LOCK('adaptgo_images')");
+}
+
+/** Есть ли куда писать (квота хостинга, права). */
+function ag_disk_ok(): bool
+{
+    $f = wp_upload_dir()['path'] . '/adaptgo-disk-test.tmp';
+    $ok = @file_put_contents($f, str_repeat('x', 8 * MB_IN_BYTES)) === 8 * MB_IN_BYTES;
+    @unlink($f);
+    return $ok;
 }
 
 /** Проверка записи в uploads: чтобы отличить кончившееся место от прав на папку. */
@@ -663,7 +690,8 @@ function ag_import_media(string $path, int $parent, string $title, string $tmp =
     $id = media_handle_sideload(['name' => $name, 'tmp_name' => $tmp], $parent, $title);
     if (is_wp_error($id)) {
         $GLOBALS['ag_media_error'] = 'сохранение: ' . $id->get_error_message();
-        if (!wp_check_filetype($name)['type'] || !@getimagesize($tmp)) {
+        // Окончательно — только если файл скачан целиком, но это не картинка
+        if (is_file($tmp) && filesize($tmp) > 0 && (!wp_check_filetype($name)['type'] || !@getimagesize($tmp)) && ag_disk_ok()) {
             $GLOBALS['ag_media_final'][$path] = 1;
         }
         @unlink($tmp);
