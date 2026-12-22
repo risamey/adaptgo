@@ -33,13 +33,15 @@ jobs:
         run: npm ci && npm run build
 
       - name: Установка lftp
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp git-restore-mtime
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
       # Время файлов = время последнего коммита, где они менялись.
       # Тогда mirror --only-newer заливает только изменённое, а не всю тему каждый раз.
       - name: Время файлов из git
-        run: git restore-mtime
+        run: git ls-files -z theme mu-plugins | while IFS= read -r -d '' f; do touch -d "@$(git log -1 --format=%ct -- "$f")" "$f"; done
 
+      # Файл заливается во временный и только потом подменяет старый: при обрыве или
+      # переполненном диске на сайте остаётся прежняя рабочая версия, а деплой падает с ошибкой.
       - name: Деплой по FTP
         env:
           FTP_HOST: ${{ secrets.FTP_HOST }}
@@ -56,10 +58,21 @@ jobs:
           set ssl:priority "NORMAL:-VERS-TLS1.3"
           set net:max-retries 3
           set net:timeout 30
-          mirror --reverse --only-newer --delete --parallel=4 --verbose \
+          set cmd:fail-exit yes
+          set xfer:use-temp-file yes
+          set xfer:temp-file-name .in.*
+          mirror --reverse --overwrite --only-newer --delete --parallel=4 --verbose \
             --exclude-glob src/ --exclude-glob node_modules/ \
             ./theme/adaptgo/ ${FTP_DIR}wp-content/themes/adaptgo/
-          mirror --reverse --only-newer --parallel=4 --verbose \
+          mirror --reverse --overwrite --only-newer --parallel=4 --verbose \
             ./mu-plugins/ ${FTP_DIR}wp-content/mu-plugins/
           bye
           EOF
+
+      - name: Сайт открывается
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 30 -w '%{http_code}' https://adaptgo.artect.ru/ || true)
+            echo "HTTP $code"; [ "$code" = 200 ] && exit 0; sleep 10
+          done
+          echo "::error::Сайт после выкладки не отвечает 200"; exit 1

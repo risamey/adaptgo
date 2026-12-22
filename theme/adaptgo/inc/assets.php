@@ -37,3 +37,31 @@ add_action('wp_enqueue_scripts', function () {
     wp_dequeue_style('global-styles');
     wp_dequeue_style('classic-theme-styles');
 }, 20);
+
+/* ---------- Фавиконки ---------- */
+
+// Если в «Настройки → Общие» задана своя иконка сайта, WordPress выводит её, иначе — из темы
+$adaptgo_favicon = function () {
+    if (has_site_icon()) {
+        return;
+    }
+    echo '<link rel="icon" href="' . adaptgo_asset('favicon/favicon.ico') . '" sizes="32x32">' . "\n"
+        . '<link rel="icon" href="' . adaptgo_asset('favicon/favicon.svg') . '" type="image/svg+xml">' . "\n"
+        . '<link rel="apple-touch-icon" href="' . adaptgo_asset('favicon/apple-touch-icon.png') . '">' . "\n";
+};
+add_action('wp_head', $adaptgo_favicon, 2);
+add_action('admin_head', $adaptgo_favicon);
+add_action('login_head', $adaptgo_favicon);
+add_action('wp_head', function () {
+    echo '<link rel="manifest" href="' . adaptgo_asset('favicon/site.webmanifest') . '">' . "\n";
+}, 2);
+
+// Запросы к /favicon.ico в корне (поисковики, закладки)
+add_action('do_faviconico', function () {
+    if (!has_site_icon()) {
+        header('Content-Type: image/x-icon');
+        header('Cache-Control: public, max-age=604800');
+        readfile(ADAPTGO_DIR . '/assets/favicon/favicon.ico');
+        exit;
+    }
+}, 1);
