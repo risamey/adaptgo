@@ -36,6 +36,8 @@ $cat    = $inline ? adaptgo_main_term($product->get_id()) : null;
   <div class="product-card__body">
     <?php if ($inline && $cat) : ?>
       <p class="product-card__meta"><?php echo esc_html($cat->name); ?></p>
+    <?php elseif (!empty($args['meta'])) : ?>
+      <p class="product-card__meta"><?php echo esc_html($args['meta']); ?></p>
     <?php elseif (!$inline && $product->get_sku()) : ?>
       <p class="product-card__meta">Код товара: <?php echo esc_html($product->get_sku()); ?></p>
     <?php endif; ?>

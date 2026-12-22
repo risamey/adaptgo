@@ -378,14 +378,19 @@
      Корзина: бейдж, тост, кнопки «в избранное»
      ------------------------------------------------------------------ */
   var toastTimer = null;
-  function toast(text, withLink) {
+  // link: undefined — «В корзину», false — без ссылки, {href, text} — своя
+  function toast(text, link) {
     var t = $('[data-toast]');
     if (!t) return;
+    var a = $('a', t);
+    if (!a.dataset.href) { a.dataset.href = a.getAttribute('href'); a.dataset.text = a.textContent; }
     $('[data-toast-text]', t).textContent = text;
-    $('a', t).hidden = withLink === false;
+    a.hidden = link === false;
+    a.href = link ? link.href : a.dataset.href;
+    a.textContent = link ? link.text : a.dataset.text;
     t.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('is-visible'); }, 2800);
+    toastTimer = setTimeout(function () { t.classList.remove('is-visible'); }, 3200);
   }
 
   function setCartCount(n, bump) {
@@ -452,8 +457,13 @@
       if (tg) {
         var kind = tg.dataset.toggle, list = savedList(kind), i = list.indexOf(tg.dataset.id);
         if (i > -1) list.splice(i, 1); else list.push(tg.dataset.id);
-        store('adaptgo-' + kind, JSON.stringify(list.slice(-200)));
+        store('adaptgo-' + kind, JSON.stringify(list.slice(-60)));
         markToggles();
+        if (i < 0) {
+          toast(kind === 'fav' ? 'Товар в избранном' : 'Товар добавлен к сравнению', kind === 'fav'
+            ? { href: '/favorites/', text: 'Смотреть' } : { href: '/compare/', text: 'Сравнить' });
+        }
+        document.dispatchEvent(new CustomEvent('adaptgo:saved', { detail: kind }));
       }
     });
   }
@@ -889,6 +899,295 @@
     });
   }
 
+  /* ------------------------------------------------------------------
+     Меню каталога
+     ------------------------------------------------------------------ */
+  function initCatalogMenu() {
+    var menu = $('[data-cmenu]');
+    var openers = $$('[data-cmenu-open]');
+    if (!menu || !openers.length) return;
+    var pane = $('[data-cmenu-pane]', menu);
+    var items = $$('[data-cmenu-item]', menu);
+    var cache = {}, timer = 0, isOpen = false, current = null, lastFocus = null, moved = false;
+
+    function load(id) {
+      if (!cache[id]) {
+        cache[id] = fetch('/wp-json/adaptgo/v1/menu/' + id).then(function (r) { if (!r.ok) throw 0; return r.json(); })
+          .then(function (r) { return r.html; }).catch(function () { delete cache[id]; return ''; });
+      }
+      return cache[id];
+    }
+    function place() {
+      var bar = $('[data-header-bar]'), header = $('[data-header]');
+      var top = header.classList.contains('header--pinned') ? bar.getBoundingClientRect().bottom : header.getBoundingClientRect().bottom;
+      menu.style.setProperty('--cmenu-top', Math.max(0, Math.round(top)) + 'px');
+    }
+    function select(item) {
+      if (!desktop.matches || current === item) return;
+      current = item;
+      items.forEach(function (i) { i.classList.toggle('is-active', i === item); });
+      load(item.dataset.cmenuItem).then(function (html) {
+        if (current !== item || !html) return;
+        pane.innerHTML = html;
+        menu.dataset.state = 'pane';
+      });
+    }
+    function open(btn) {
+      isOpen = true; moved = false;
+      lastFocus = btn;
+      place();
+      var gap = window.innerWidth - document.documentElement.clientWidth;
+      document.body.style.paddingRight = gap ? gap + 'px' : '';
+      document.body.classList.add('is-locked', 'is-cmenu');
+      menu.hidden = false;
+      menu.dataset.state = 'grid';
+      current = null;
+      items.forEach(function (i) { i.classList.remove('is-active'); });
+      requestAnimationFrame(function () { menu.classList.add('is-open'); });
+      openers.forEach(function (o) { o.setAttribute('aria-expanded', 'true'); });
+      if (!desktop.matches) $('.cmenu__top [data-cmenu-close]', menu).focus();
+    }
+    function close(focus) {
+      if (!isOpen) return;
+      isOpen = false;
+      clearTimeout(timer);
+      menu.classList.remove('is-open');
+      document.body.classList.remove('is-locked', 'is-cmenu');
+      document.body.style.paddingRight = '';
+      openers.forEach(function (o) { o.setAttribute('aria-expanded', 'false'); });
+      setTimeout(function () { if (!isOpen) menu.hidden = true; }, reduceMotion.matches ? 0 : 250);
+      if (focus && lastFocus) lastFocus.focus();
+    }
+    openers.forEach(function (o) {
+      o.addEventListener('click', function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        if (isOpen) close(true); else open(o);
+      });
+    });
+    $$('[data-cmenu-close]', menu).forEach(function (b) { b.addEventListener('click', function () { close(true); }); });
+    // Категория открывается с небольшой задержкой, чтобы меню не дёргалось под курсором
+    items.forEach(function (i) {
+      i.addEventListener('mouseenter', function () { clearTimeout(timer); timer = setTimeout(function () { select(i); }, menu.dataset.state === 'grid' ? 350 : 120); });
+      i.addEventListener('mouseleave', function () { clearTimeout(timer); });
+      i.addEventListener('focus', function () { if (menu.dataset.state === 'pane') select(i); });
+      i.addEventListener('keydown', function (e) { if (e.key === 'ArrowRight' && desktop.matches) { e.preventDefault(); select(i); } });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!isOpen) return;
+      if (e.key === 'Escape') close(true);
+      if (!desktop.matches) trapFocus(menu, e);
+    });
+    document.addEventListener('click', function (e) {
+      if (isOpen && desktop.matches && !e.target.closest('[data-cmenu-panel], [data-cmenu-open]')) close(false);
+    });
+    menu.addEventListener('click', function (e) { if (e.target.closest('a[href="#"]')) e.preventDefault(); });
+    window.addEventListener('resize', function () { if (isOpen) place(); });
+    desktop.addEventListener('change', function () { close(false); });
+  }
+
+  /* ------------------------------------------------------------------
+     Избранное и сравнение
+     ------------------------------------------------------------------ */
+  function initSaved() {
+    var root = $('[data-saved]');
+    if (!root) return;
+    var kind = root.dataset.saved, tab = null, diff = false, req = 0;
+
+    function showTab() {
+      var tabs = $$('[data-saved-tab]', root);
+      if (!tabs.length) return;
+      if (!tabs.some(function (b) { return b.dataset.savedTab === tab; })) tab = tabs[0].dataset.savedTab;
+      tabs.forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.savedTab === tab ? 'true' : 'false'); });
+      $$('[data-group]', root).forEach(function (g) { g.hidden = tab !== '' && g.dataset.group !== tab; });
+    }
+    function showDiff() {
+      var box = $('[data-compare-diff]', root);
+      if (box) box.checked = diff;
+      $$('.compare', root).forEach(function (c) {
+        c.classList.toggle('is-diff', diff);
+        $$('.compare__group', c).forEach(function (g) { g.classList.toggle('is-empty', !$('.compare__row:not(.is-same)', g)); });
+      });
+    }
+    function load() {
+      var id = ++req;
+      root.setAttribute('aria-busy', 'true');
+      fetch(root.dataset.src + '?ids=' + savedList(kind).join(','), { cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(function (r) {
+          if (id !== req) return;
+          store('adaptgo-' + kind, JSON.stringify(r.ids)); // снятые с продажи убираем
+          root.innerHTML = r.html;
+          $$('[data-reveal]', root).forEach(function (n) { n.classList.add('is-revealed'); });
+          markToggles(root); showTab(); showDiff();
+        })
+        .catch(function () { if (id === req) root.innerHTML = '<p class="container">Не получилось загрузить список. Обновите страницу.</p>'; })
+        .then(function () { if (id === req) root.removeAttribute('aria-busy'); });
+    }
+    root.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-saved-tab]');
+      if (b) { tab = b.dataset.savedTab; showTab(); return; }
+      if (e.target.closest('[data-saved-clear]')) { store('adaptgo-' + kind, '[]'); load(); return; }
+      var rm = e.target.closest('[data-saved-remove]');
+      if (rm) {
+        store('adaptgo-' + kind, JSON.stringify(savedList(kind).filter(function (x) { return x !== rm.dataset.savedRemove; })));
+        load();
+        return;
+      }
+      var all = e.target.closest('[data-saved-buy]');
+      if (all) buyAll(all);
+    });
+    root.addEventListener('change', function (e) { if (e.target.matches('[data-compare-diff]')) { diff = e.target.checked; showDiff(); } });
+    document.addEventListener('adaptgo:saved', function (e) { if (e.detail === kind) load(); });
+
+    // По очереди: корзина на сервере одна, параллельные запросы её затирают
+    function buyAll(btn) {
+      var ids = $$('.saved-list [data-add-to-cart]', root).map(function (b) { return b.dataset.addToCart; });
+      var rest = $$('.saved-list__item', root).length - ids.length;
+      if (!ids.length) { toast('У этих товаров сначала нужно выбрать параметры', false); return; }
+      btn.disabled = true;
+      var ok = 0, count = null;
+      ids.reduce(function (p, id) {
+        return p.then(function () {
+          var f = new FormData(); f.append('product_id', id); f.append('quantity', 1);
+          return fetch('/?wc-ajax=add_to_cart', { method: 'POST', body: f, credentials: 'same-origin' }).then(function (r) { return r.json(); })
+            .then(function (r) { if (r && !r.error && r.fragments) { ok++; count = r.fragments.ag_count; } }).catch(function () {});
+        });
+      }, Promise.resolve()).then(function () {
+        btn.disabled = false;
+        if (count !== null) setCartCount(count, true);
+        rest += ids.length - ok;
+        toast(ok ? 'Добавлено в корзину: ' + ok + (rest ? '. Ещё ' + rest + ' — выберите параметры' : '') : 'Не получилось добавить товары', ok ? undefined : false);
+      });
+    }
+    load();
+  }
+
+  /* ------------------------------------------------------------------
+     Модалки с формами Contact Form 7
+     ------------------------------------------------------------------ */
+  function formatPhone(v) {
+    var d = v.replace(/\D/g, '');
+    if (!d) return '';
+    if (d[0] === '8' || d[0] === '7') d = d.slice(1);
+    d = d.slice(0, 10);
+    var o = '+7';
+    if (d.length) o += ' (' + d.slice(0, 3);
+    if (d.length >= 4) o += ') ' + d.slice(3, 6);
+    if (d.length >= 7) o += '-' + d.slice(6, 8);
+    if (d.length >= 9) o += '-' + d.slice(8, 10);
+    return o;
+  }
+
+  function initModals() {
+    $$('[data-modal]').forEach(function (dlg) {
+      var frame = $('[data-modal-frame]', dlg), view = $('[data-modal-form]', dlg), done = $('[data-modal-done]', dlg);
+      var form = $('form', view);
+      if (!form || !dlg.showModal) return;
+      var role = dlg.id.replace('modal-', '');
+      var y = createSpring(function (v) { frame.style.transform = v ? 'translate3d(0,' + v + 'px,0)' : ''; });
+
+      form.setAttribute('novalidate', '');
+      var trap = document.createElement('div');
+      trap.className = 'visually-hidden';
+      trap.setAttribute('aria-hidden', 'true');
+      trap.innerHTML = '<input type="text" name="ag_website" tabindex="-1" autocomplete="off">';
+      form.appendChild(trap);
+      var err = document.createElement('p');
+      err.className = 'modal__error';
+      err.setAttribute('role', 'alert');
+      err.hidden = true;
+      var submit = $('[type="submit"]', form);
+      submit.parentNode.insertBefore(err, submit);
+      submit.disabled = false;
+
+      function open(e) {
+        e.preventDefault();
+        view.hidden = false; done.hidden = true;
+        var set = function (n, v) { var i = form.elements[n]; if (i) i.value = v; };
+        set('product-id', view.dataset.product);
+        var opts = $$('[data-buy] [data-option]').filter(function (o) { return o.tagName === 'SELECT' || o.checked; }).map(function (o) {
+          var g = o.closest('.buy__group'), l = g && $('.buy__label', g);
+          return (l ? l.textContent.trim() + ': ' : '') + o.value;
+        });
+        set('product-options', opts.join('; '));
+        y.set(0);
+        dlg.showModal();
+        document.body.classList.add('is-locked');
+        requestAnimationFrame(function () { dlg.classList.add('is-open'); });
+        if (desktop.matches) { var f = $('input:not([type="hidden"])', form); f && f.focus(); }
+      }
+      function close() {
+        if (!dlg.open) return;
+        dlg.classList.remove('is-open');
+        document.body.classList.remove('is-locked');
+        setTimeout(function () { dlg.close(); y.set(0); }, reduceMotion.matches ? 0 : 260);
+      }
+      $$('[data-modal-open="' + role + '"]').forEach(function (b) { b.addEventListener('click', open); });
+      $$('[data-modal-close]', dlg).forEach(function (b) { b.addEventListener('click', close); });
+      dlg.addEventListener('cancel', function (e) { e.preventDefault(); close(); });
+      dlg.addEventListener('mousedown', function (e) { if (e.target === dlg) close(); });
+      draggable($('[data-modal-handle]', dlg), {
+        axis: 'y',
+        enabled: function () { return !desktop.matches; },
+        getValue: function () { return y.value; },
+        onStart: function () { y.stop(); },
+        onMove: function (v) { y.set(v < 0 ? rubberband(v, 400) : v); },
+        onEnd: function (v) { if (y.value + project(v) > frame.offsetHeight * 0.35) close(); else y.to(0, { velocity: v }); }
+      });
+
+      function mark(name, text) {
+        var input = form.elements[name];
+        if (!input) return null;
+        var box = input.closest('.field') || input.closest('.wpcf7-acceptance') || input.parentNode;
+        box.classList.toggle('is-bad', !!text);
+        input.setAttribute('aria-invalid', text ? 'true' : 'false');
+        var tip = $('.field__error', box);
+        if (!text) { if (tip) tip.remove(); input.removeAttribute('aria-describedby'); return input; }
+        if (!tip) { tip = document.createElement('p'); tip.className = 'field__error'; tip.id = (input.id || role + '-' + name) + '-err'; box.appendChild(tip); }
+        tip.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>';
+        tip.appendChild(document.createTextNode(text));
+        input.setAttribute('aria-describedby', tip.id);
+        return input;
+      }
+      form.addEventListener('input', function (e) {
+        var i = e.target;
+        if (i.type === 'tel') {
+          var atEnd = i.selectionStart === i.value.length;
+          if (atEnd && e.inputType !== 'deleteContentBackward') i.value = formatPhone(i.value);
+        }
+        if (i.name && i.getAttribute('aria-invalid') === 'true') mark(i.name, '');
+      });
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (submit.disabled) return;
+        err.hidden = true;
+        $$('[aria-invalid="true"]', form).forEach(function (i) { mark(i.name, ''); });
+        submit.disabled = true;
+        form.setAttribute('aria-busy', 'true');
+        var id = form.elements._wpcf7.value;
+        fetch('/wp-json/contact-form-7/v1/contact-forms/' + id + '/feedback', { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } })
+          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            if (r.status === 'mail_sent') {
+              var tel = $('[type="tel"]', form);
+              $('[data-modal-phone]', done).textContent = tel ? tel.value : '';
+              form.reset();
+              view.hidden = true; done.hidden = false;
+              $('[data-modal-done-title]', done).focus();
+              return;
+            }
+            var first = null;
+            (r.invalid_fields || []).forEach(function (f) { var i = mark(f.field, f.message); first = first || i; });
+            if (first) first.focus();
+            else { err.textContent = r.message || 'Не получилось отправить. Попробуйте ещё раз.'; err.hidden = false; }
+          })
+          .catch(function () { err.textContent = 'Нет связи с сайтом. Попробуйте ещё раз или позвоните нам.'; err.hidden = false; })
+          .then(function () { submit.disabled = false; form.removeAttribute('aria-busy'); });
+      });
+    });
+  }
+
   /* ------------------------------------------------------------------ */
   function boot() {
     initHeader();
@@ -904,6 +1203,9 @@
     initCart();
     initCheckout();
     initFeedback();
+    initCatalogMenu();
+    initSaved();
+    initModals();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

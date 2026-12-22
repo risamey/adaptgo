@@ -34,6 +34,8 @@ function adaptgo_link(string $key, string $hash = ''): string
         case 'contacts':
         case 'delivery':
         case 'payment':
+        case 'favorites':
+        case 'compare':
             $url = home_url('/' . $key . '/');
             break;
         default:

@@ -15,7 +15,7 @@ add_action('after_setup_theme', function () {
 // Классы <body> из вёрстки
 add_filter('body_class', function ($classes) {
     $classes[] = 'page';
-    if (function_exists('is_woocommerce') && is_woocommerce()) {
+    if (function_exists('is_woocommerce') && is_woocommerce() || is_page(['favorites', 'compare'])) {
         $classes[] = 'page--tinted';
     }
     return $classes;

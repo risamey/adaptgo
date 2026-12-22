@@ -131,12 +131,12 @@ WC()->structured_data->generate_product_data($product);
       <?php if ($can_buy) : ?>
         <button class="btn btn--primary" type="submit" data-add-to-cart="<?php echo $product->is_type('simple') ? (int) $id : 0; ?>"><?php echo adaptgo_icon('cart'); ?>В корзину</button>
       <?php else : ?>
-        <a class="btn btn--primary" href="<?php echo esc_url($ask); ?>"><?php echo $price['value'] > 0 ? 'Уточнить наличие' : 'Узнать цену'; ?></a>
+        <a class="btn btn--primary" href="<?php echo esc_url($ask); ?>" data-modal-open="<?php echo $price['value'] > 0 ? 'question' : 'quote'; ?>"><?php echo $price['value'] > 0 ? 'Уточнить наличие' : 'Узнать цену'; ?></a>
       <?php endif; ?>
       <button class="icon-btn icon-btn--lg" type="button" aria-label="В избранное" aria-pressed="false" data-toggle="fav" data-id="<?php echo (int) $id; ?>"><?php echo adaptgo_icon('heart'); ?></button>
       <button class="icon-btn icon-btn--lg" type="button" aria-label="Сравнить" aria-pressed="false" data-toggle="compare" data-id="<?php echo (int) $id; ?>"><?php echo adaptgo_icon('compare'); ?></button>
     </div>
-    <a class="btn btn--outline btn--block btn--wrap" href="<?php echo esc_url($ask); ?>">Запросить индивидуальное ценовое предложение</a>
+    <a class="btn btn--outline btn--block btn--wrap" href="<?php echo esc_url($ask); ?>" data-modal-open="quote">Запросить индивидуальное ценовое предложение</a>
     <div class="buy__divider"></div>
     <?php if ($cert) :
         $code = preg_match('~\b(\d{1,2}-\d{2}-\d{2}(?:\.\d+)?)\b~', wp_strip_all_tags($product->get_description()), $m) ? $m[1] : ''; ?>
@@ -156,7 +156,7 @@ WC()->structured_data->generate_product_data($product);
         <p class="buy__info-text">Способы и стоимость — при оформлении заказа.</p>
       </div>
     </div>
-    <a class="btn btn--outline btn--block" href="<?php echo esc_url($ask); ?>"><?php echo adaptgo_icon('chat'); ?>Задать вопрос о товаре</a>
+    <a class="btn btn--outline btn--block" href="<?php echo esc_url($ask); ?>" data-modal-open="question"><?php echo adaptgo_icon('chat'); ?>Задать вопрос о товаре</a>
   </form>
 </div>
 
@@ -240,4 +240,6 @@ WC()->structured_data->generate_product_data($product);
     </div>
   </dialog>
 <?php endif;
+get_template_part('template-parts/modal-form', null, ['role' => 'question', 'title' => 'Задать вопрос о товаре', 'done' => 'Вопрос отправлен', 'product' => $product]);
+get_template_part('template-parts/modal-form', null, ['role' => 'quote', 'title' => 'Индивидуальное ценовое предложение', 'done' => 'Запрос отправлен', 'product' => $product]);
 get_footer();

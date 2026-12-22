@@ -32,7 +32,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
             <a class="header__logo" href="<?php echo adaptgo_link('home'); ?>" aria-label="AdaptGo — на главную">
                 <img src="<?php echo $adaptgo_logo; ?>" alt="AdaptGo" width="480" height="125">
             </a>
-            <a class="btn btn--primary header__catalog" href="<?php echo adaptgo_link('catalog'); ?>"><?php echo adaptgo_icon('menu'); ?>Каталог</a>
+            <a class="btn btn--primary header__catalog" href="<?php echo adaptgo_link('catalog'); ?>" aria-controls="catalog-menu" aria-expanded="false" data-cmenu-open><?php echo adaptgo_icon('menu', 'icon header__catalog-open') . adaptgo_icon('close', 'icon header__catalog-close'); ?>Каталог</a>
             <a class="btn btn--light header__market" href="#" aria-label="Маркетплейс б/у"><?php echo adaptgo_icon('refresh'); ?><span class="header__market-text">Маркетплейс б/у</span></a>
             <form class="search header__search" role="search" action="<?php echo esc_url(home_url('/')); ?>">
                 <label class="visually-hidden" for="search-q">Поиск по каталогу</label>
@@ -46,7 +46,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
             </div>
             <div class="header__actions">
                 <a class="icon-btn header__phone-btn" href="<?php echo esc_attr($adaptgo_phone_href); ?>" aria-label="Позвонить: <?php echo esc_attr($adaptgo_phone); ?>"><?php echo adaptgo_icon('phone'); ?></a>
-                <a class="icon-btn" href="#" aria-label="Избранное"><?php echo adaptgo_icon('heart'); ?></a>
+                <a class="icon-btn" href="<?php echo adaptgo_link('favorites'); ?>" aria-label="Избранное"><?php echo adaptgo_icon('heart'); ?></a>
                 <a class="icon-btn" href="<?php echo adaptgo_link('cart'); ?>" aria-label="Корзина" data-cart-link><?php echo adaptgo_icon('cart'); ?><span class="icon-btn__badge" data-cart-count<?php echo $adaptgo_cart_count ? '' : ' hidden'; ?>><?php echo (int) $adaptgo_cart_count; ?></span></a>
                 <button class="icon-btn icon-btn--primary header__burger" type="button" aria-label="Открыть меню" aria-controls="drawer" aria-expanded="false" data-drawer-open><?php echo adaptgo_icon('menu'); ?></button>
             </div>
@@ -59,6 +59,8 @@ $adaptgo_cart_count = adaptgo_cart_count();
         </div>
     </nav>
 </header>
+
+<?php get_template_part('template-parts/catalog-menu'); ?>
 
 <div class="drawer" id="drawer" data-drawer inert>
     <div class="drawer__scrim" data-drawer-close></div>
@@ -73,6 +75,8 @@ $adaptgo_cart_count = adaptgo_cart_count();
                 <a class="drawer__phone" href="<?php echo esc_attr($adaptgo_phone_href); ?>"><?php echo esc_html($adaptgo_phone); ?></a>
                 <?php if ($adaptgo_msg = adaptgo_option('messengers')) : ?><p class="drawer__note"><?php echo esc_html($adaptgo_msg); ?></p><?php endif; ?>
                 <div class="drawer__links">
+                    <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('favorites'); ?>">Избранное</a>
+                    <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('compare'); ?>">Сравнение</a>
                     <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('payment'); ?>">Оплата</a>
                     <a class="btn btn--light btn--sm" href="<?php echo adaptgo_link('home', '#faq'); ?>">Вопросы и ответы</a>
                 </div>

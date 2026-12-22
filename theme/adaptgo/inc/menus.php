@@ -61,3 +61,11 @@ function adaptgo_main_menu(string $extra = ''): void
     }
     echo '</ul>';
 }
+
+// Ссылки на блоки Главной (/#popular) — не «текущая страница»
+add_filter('nav_menu_link_attributes', function ($atts) {
+    if (strpos((string) ($atts['href'] ?? ''), '#') !== false) {
+        unset($atts['aria-current']);
+    }
+    return $atts;
+}, 20);

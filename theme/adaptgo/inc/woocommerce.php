@@ -17,3 +17,5 @@ add_filter('woocommerce_price_trim_zeros', '__return_true');
 
 require ADAPTGO_DIR . '/inc/catalog.php';
 require ADAPTGO_DIR . '/inc/cart.php';
+require ADAPTGO_DIR . '/inc/catalog-menu.php';
+require ADAPTGO_DIR . '/inc/saved.php';
