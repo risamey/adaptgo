@@ -16,6 +16,7 @@ require ADAPTGO_DIR . '/inc/forms.php';
 require ADAPTGO_DIR . '/inc/seed.php';
 require ADAPTGO_DIR . '/inc/seed-pages.php';
 require ADAPTGO_DIR . '/inc/cf7.php';
+require ADAPTGO_DIR . '/inc/assistant.php';
 
 if (class_exists('WooCommerce')) {
     require ADAPTGO_DIR . '/inc/woocommerce.php';

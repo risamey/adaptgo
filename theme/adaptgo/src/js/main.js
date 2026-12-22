@@ -487,6 +487,22 @@
     }, { passive: true });
   }
 
+  /* ИИ-консультант (inc/assistant.php): кнопки «Помощь с выбором», «Начать диалог»
+     и ссылки на #assistant открывают окно чата. Пока окно не загрузилось —
+     ведут к блоку #assistant, как обычные ссылки */
+  function initAssistant() {
+    var sel = '[data-help-fab], a[href$="#assistant"], #assistant .assistant__content .btn';
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest(sel);
+      if (!a || !window.ArtectChat) return;
+      e.preventDefault();
+      if (a.hasAttribute('data-help-fab')) window.ArtectChat.toggle();
+      else window.ArtectChat.open();
+    });
+    var form = $('#assistant .chat__form');
+    if (form) form.addEventListener('submit', function () { if (window.ArtectChat) window.ArtectChat.open(); });
+  }
+
   /* ------------------------------------------------------------------
      Каталог: фильтры-шторка (мобильные), вид, счётчик
      ------------------------------------------------------------------ */
@@ -1197,6 +1213,7 @@
     initAccordion();
     initCartButtons();
     initFab();
+    initAssistant();
     initFilters();
     initView();
     initProduct();
