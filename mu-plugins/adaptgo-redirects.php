@@ -122,7 +122,18 @@ add_action('template_redirect', function () {
     } elseif (is_404()) {
         $target = ag_redirect_by_keyword();
     }
+    // Никогда не редиректим страницу на саму себя: если правила ссылок ещё не обновились,
+    // получился бы бесконечный цикл, а браузер ещё и запомнил бы его.
+    $path = fn($u) => untrailingslashit(rawurldecode((string) wp_parse_url($u, PHP_URL_PATH)));
+    if ($target && empty($_GET['route']) && $path($target) === $path($_SERVER['REQUEST_URI'] ?? '')) {
+        if (!get_transient('adaptgo_rules_flushed')) {
+            set_transient('adaptgo_rules_flushed', 1, HOUR_IN_SECONDS);
+            flush_rewrite_rules(false); // адрес верный, а правил нет — чиним, со следующего захода откроется
+        }
+        return;
+    }
     if ($target) {
+        header('Cache-Control: max-age=3600'); // не даём браузеру запомнить редирект навсегда
         wp_safe_redirect($target, 301, 'AdaptGo');
         exit;
     }

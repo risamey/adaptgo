@@ -376,75 +376,184 @@ function ag_import_variations(int $parent_id, array $p): void
     wc_delete_product_transients($parent_id);
 }
 
-/** Картинки: категории, бренды, товары. Скачиваются со старого сайта. */
+/* ----------------------------------------------------------------
+ * Картинки: качаются в фоне (WP-Cron), вкладку держать не нужно.
+ * Товар считается готовым (_ag_images_ok), только когда скачаны ВСЕ его фото.
+ * При отказах старого сайта — пауза и повтор, причина видна на экране импорта.
+ * ---------------------------------------------------------------- */
+
+/** Этап импорта: просто включает фоновую догрузку. */
 function ag_step_images(array &$st, float $deadline): bool
 {
-    // Категории и бренды (один раз). Уже стоящие картинки (например, из макета) не трогаем.
-    if (empty($st['terms_images_done'])) {
-        foreach (['product_cat', 'product_brand'] as $tax) {
-            if (!taxonomy_exists($tax)) {
-                continue;
-            }
-            foreach (get_terms(['taxonomy' => $tax, 'hide_empty' => false, 'meta_key' => '_ag_src_image']) as $t) {
-                if (microtime(true) > $deadline) {
-                    return false;
-                }
-                if ((int) get_term_meta($t->term_id, 'thumbnail_id', true)) {
-                    continue;
-                }
-                $att = ag_import_media(get_term_meta($t->term_id, '_ag_src_image', true), 0, $t->name);
-                if ($att) {
-                    update_term_meta($t->term_id, 'thumbnail_id', $att);
-                }
-            }
-        }
-        $st['terms_images_done'] = 1;
+    update_option('adaptgo_images_on', 1, false);
+    $st['log'][] = 'Картинки: включена фоновая загрузка';
+    return true;
+}
+
+function ag_images_state(): array
+{
+    return (array) get_option('adaptgo_images_state', []) + ['retry_at' => 0, 'fails' => 0, 'error' => '', 'last' => 0, 'terms' => 0];
+}
+
+function ag_images_left(): int
+{
+    global $wpdb;
+    return (int) $wpdb->get_var(
+        "SELECT COUNT(DISTINCT p.ID) FROM {$wpdb->posts} p
+         JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_ag_src_images'
+         LEFT JOIN {$wpdb->postmeta} k ON k.post_id = p.ID AND k.meta_key = '_ag_images_ok'
+         WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft') AND k.post_id IS NULL"
+    );
+}
+
+add_filter('cron_schedules', function ($s) {
+    $s['adaptgo_minute'] = ['interval' => 60, 'display' => 'Каждую минуту (AdaptGo)'];
+    return $s;
+});
+
+add_action('init', function () {
+    // Импорт уже пройден старой версией — тоже догружаем
+    $on = get_option('adaptgo_images_on') || !empty(get_option('adaptgo_import_state', [])['done']);
+    $next = wp_next_scheduled('adaptgo_images_tick');
+    if ($on && !get_option('adaptgo_images_done') && !$next) {
+        wp_schedule_event(time(), 'adaptgo_minute', 'adaptgo_images_tick');
+    }
+});
+
+add_action('adaptgo_images_tick', 'ag_images_run');
+
+function ag_images_run(): void
+{
+    global $wpdb;
+    $is = ag_images_state();
+    if (time() < $is['retry_at'] || !$wpdb->get_var("SELECT GET_LOCK('adaptgo_images', 0)")) {
+        return;
+    }
+    @set_time_limit(120);
+    ignore_user_abort(true);
+    wp_raise_memory_limit('image');
+    // Только размеры, которые использует тема: на 6,8 тыс. фото это экономит гигабайты
+    add_filter('intermediate_image_sizes_advanced', fn($sizes) => array_diff_key($sizes, ['medium' => 1, 'medium_large' => 1, '1536x1536' => 1, '2048x2048' => 1]));
+
+    $deadline = microtime(true) + 45;
+    $GLOBALS['ag_media_error'] = '';
+    $fails = 0;
+    $got = 0;
+
+    if (!$is['terms']) {
+        $is['terms'] = ag_images_terms($deadline) ? 1 : 0;
     }
 
-    $ids = get_posts([
-        'post_type'   => 'product',
-        'post_status' => ['publish', 'draft'],
-        'numberposts' => -1,
-        'fields'      => 'ids',
-        'orderby'     => 'ID',
-        'order'       => 'ASC',
-        'meta_key'    => '_oc_id',
-    ]);
-    while ($st['index'] < count($ids)) {
-        $id = $ids[$st['index']];
-        $src = (array) get_post_meta($id, '_ag_src_images', true);
-        $done = (array) (get_post_meta($id, '_ag_images_done', true) ?: []);
-        $gallery = [];
-        $prefetched = ag_import_prefetch($src); // все картинки товара качаем параллельно
+    // Сначала опубликованные, чтобы витрина ожила раньше черновиков
+    $ids = $wpdb->get_col(
+        "SELECT p.ID FROM {$wpdb->posts} p
+         JOIN {$wpdb->postmeta} s ON s.post_id = p.ID AND s.meta_key = '_ag_src_images'
+         LEFT JOIN {$wpdb->postmeta} k ON k.post_id = p.ID AND k.meta_key = '_ag_images_ok'
+         LEFT JOIN {$wpdb->postmeta} t ON t.post_id = p.ID AND t.meta_key = '_ag_images_try'
+         WHERE p.post_type = 'product' AND p.post_status IN ('publish','draft') AND k.post_id IS NULL
+         ORDER BY COALESCE(t.meta_value + 0, 0), p.post_status DESC, p.ID LIMIT 60"
+    );
+    foreach ($ids as $id) {
+        if (microtime(true) > $deadline || $fails >= 4) {
+            break;
+        }
+        $id = (int) $id;
+        $src = array_values(array_unique(array_filter((array) get_post_meta($id, '_ag_src_images', true))));
+        $GLOBALS['ag_media_final'] = [];
+        $files = ag_import_prefetch($src);
+        $atts = [];
+        $missing = 0;
+        $late = false;
         foreach ($src as $n => $path) {
+            if (microtime(true) > $deadline + 20) {
+                $late = true;
+                break;
+            }
+            $att = ag_import_media($path, $id, get_the_title($id), $files[$path] ?? '');
+            $att ? $atts[$n] = $att : $missing++;
+        }
+        ag_import_cleanup($files);
+        if ($atts) {
+            set_post_thumbnail($id, $atts[array_key_first($atts)]);
+            update_post_meta($id, '_product_image_gallery', implode(',', array_slice(array_values($atts), 1)));
+            clean_post_cache($id);
+            wc_delete_product_transients($id);
+            $got++;
+        }
+        if ($late) {
+            break;
+        }
+        // Нет файла на старом сайте (404) или формат не картинка — повторять бесполезно.
+        // Всё остальное (отказ, таймаут, диск) — временное: товар остаётся в очереди.
+        $final = !empty($GLOBALS['ag_media_final']);
+        if (!$missing || $missing === count($final ? $GLOBALS['ag_media_final'] : [])) {
+            update_post_meta($id, '_ag_images_ok', $missing ? 'partial' : '1');
+            $fails = 0;
+        } else {
+            update_post_meta($id, '_ag_images_try', (int) get_post_meta($id, '_ag_images_try', true) + 1); // в конец очереди
+            $fails++;
+        }
+    }
+
+    $is['last'] = time();
+    if ($GLOBALS['ag_media_error']) {
+        $is['error'] = $GLOBALS['ag_media_error'];
+    }
+    if ($fails >= 4) {
+        // Старый сайт не отвечает: ждём 5, 10, 20… минут, максимум час.
+        $is['fails']++;
+        $is['retry_at'] = time() + min(60, 5 * 2 ** ($is['fails'] - 1)) * MINUTE_IN_SECONDS;
+    } elseif ($got) {
+        $is['fails'] = 0;
+        $is['retry_at'] = 0;
+    }
+    update_option('adaptgo_images_state', $is, false);
+
+    if ($is['terms'] && !ag_images_left()) {
+        update_option('adaptgo_images_done', 1, false);
+        wp_clear_scheduled_hook('adaptgo_images_tick');
+    }
+    $wpdb->query("SELECT RELEASE_LOCK('adaptgo_images')");
+}
+
+/** Картинки категорий и брендов. Уже стоящие (из макета) не трогаем. */
+function ag_images_terms(float $deadline): bool
+{
+    foreach (['product_cat', 'product_brand'] as $tax) {
+        if (!taxonomy_exists($tax)) {
+            continue;
+        }
+        foreach (get_terms(['taxonomy' => $tax, 'hide_empty' => false, 'meta_key' => '_ag_src_image']) as $t) {
             if (microtime(true) > $deadline) {
-                ag_import_cleanup($prefetched);
                 return false;
             }
-            $att = ag_import_media($path, $id, get_the_title($id), $prefetched[$path] ?? '');
-            if (!$att) {
-                $st['stats']['images_failed']++;
-                continue;
-            }
-            if (!in_array($path, $done, true)) {
-                $done[] = $path;
-                $st['stats']['images']++;
-                update_post_meta($id, '_ag_images_done', $done);
-            }
-            if ($n === 0) {
-                set_post_thumbnail($id, $att);
-            } else {
-                $gallery[] = $att;
+            if (!(int) get_term_meta($t->term_id, 'thumbnail_id', true)
+                && ($att = ag_import_media((string) get_term_meta($t->term_id, '_ag_src_image', true), 0, $t->name))) {
+                update_term_meta($t->term_id, 'thumbnail_id', $att);
             }
         }
-        update_post_meta($id, '_product_image_gallery', implode(',', $gallery));
-        ag_import_cleanup($prefetched);
-        $st['index']++;
     }
     return true;
 }
 
-/** Скачать картинку со старого сайта в медиатеку (повторно не качает — ищет по метке источника). */
+// Ход загрузки без входа в админку: только счётчики, ничего чувствительного
+add_action('rest_api_init', function () {
+    register_rest_route('adaptgo/v1', '/images', [
+        'methods'             => 'GET',
+        'permission_callback' => '__return_true',
+        'callback'            => function () {
+            $is = ag_images_state();
+            return [
+                'left'     => ag_images_left(),
+                'done'     => (bool) get_option('adaptgo_images_done'),
+                'error'    => current_user_can('manage_options') ? $is['error'] : preg_replace('~[/\\\\][^\s]*~', '…', $is['error']),
+                'last'     => $is['last'] ? wp_date('H:i:s', $is['last']) : '',
+                'retry_at' => $is['retry_at'] > time() ? wp_date('H:i', $is['retry_at']) : '',
+            ];
+        },
+    ]);
+});
+
 /** Параллельная загрузка картинок, которых ещё нет в медиатеке. Возвращает [путь => временный файл]. */
 function ag_import_prefetch(array $paths): array
 {
@@ -477,6 +586,7 @@ function ag_import_prefetch(array $paths): array
         if ($r instanceof \WpOrg\Requests\Response && $r->status_code === 200 && filesize($file) > 0) {
             $ok[$path] = $file;
         } else {
+            $GLOBALS['ag_media_error'] = $r instanceof \WpOrg\Requests\Response ? 'старый сайт ответил ' . $r->status_code : ($r instanceof Exception ? $r->getMessage() : 'пустой ответ');
             @unlink($file);
         }
     }
@@ -519,12 +629,20 @@ function ag_import_media(string $path, int $parent, string $title, string $tmp =
     if ($tmp === '' || !is_file($tmp)) {
         $tmp = download_url(ag_import_url($path), 30);
         if (is_wp_error($tmp)) {
+            $GLOBALS['ag_media_error'] = 'загрузка: ' . $tmp->get_error_message();
+            if ((int) (((array) $tmp->get_error_data())['code'] ?? 0) === 404) {
+                $GLOBALS['ag_media_final'][$path] = 1;
+            }
             return 0;
         }
     }
     $name = sanitize_file_name(basename($path));
     $id = media_handle_sideload(['name' => $name, 'tmp_name' => $tmp], $parent, $title);
     if (is_wp_error($id)) {
+        $GLOBALS['ag_media_error'] = 'сохранение: ' . $id->get_error_message();
+        if (!wp_check_filetype($name)['type'] || !@getimagesize($tmp)) {
+            $GLOBALS['ag_media_final'][$path] = 1;
+        }
         @unlink($tmp);
         return 0;
     }
@@ -691,7 +809,10 @@ function ag_import_screen(): void
         В файле: товаров <b><?php echo (int) ($c['products'] ?? 0); ?></b> (вариаций <?php echo (int) ($c['variations'] ?? 0); ?>),
         категорий <b><?php echo (int) ($c['categories'] ?? 0); ?></b>, брендов <b><?php echo (int) ($c['brands'] ?? 0); ?></b>,
         картинок <b><?php echo (int) ($c['images'] ?? 0); ?></b> (≈1,5 ГБ, качаются со старого сайта).</p>
-      <p>Идёт пачками. Вкладку можно закрыть — при следующем нажатии продолжит с того же места. Картинки — самый долгий этап (час-два).</p>
+      <?php $is = ag_images_state(); $left = ag_images_left(); ?>
+      <p><b>Картинки:</b> <?php echo get_option('adaptgo_images_done') ? '✅ все загружены' : 'грузятся в фоне, вкладка не нужна. Осталось товаров: <b>' . (int) $left . '</b>'; ?><?php
+        if (!get_option('adaptgo_images_done') && $is['error']) { echo '<br>Последняя ошибка: <code>' . esc_html($is['error']) . '</code>' . ($is['retry_at'] > time() ? ', повтор в ' . esc_html(wp_date('H:i', $is['retry_at'])) : ''); } ?></p>
+      <p>Идёт пачками. Вкладку можно закрыть — при следующем нажатии продолжит с того же места.</p>
       <p>
         <button class="button button-primary" id="ag-start"><?php echo $st['done'] ? 'Запустить заново' : ($st['step'] || $st['index'] ? 'Продолжить' : 'Начать импорт'); ?></button>
         <button class="button" id="ag-stop" disabled>Пауза</button>
@@ -737,7 +858,7 @@ function ag_import_screen(): void
           fails = 0;
           const d = j.data, s = d.stats, t = d.total;
           status.innerHTML = d.done ? '✅ Импорт завершён.' :
-            `Этап: <b>${labels[d.step]}</b> · товаров ${s.products} / ${t.products} · вариаций ${s.variations} · картинок ${s.images} / ${t.images}` + (s.images_failed ? ` · не скачалось ${s.images_failed}` : '') + ` · память ${d.mem}`;
+            `Этап: <b>${labels[d.step]}</b> · товаров ${s.products} / ${t.products} · вариаций ${s.variations}` + ` · память ${d.mem}`;
           log.innerHTML = d.log.map(l => l.replace(/</g, '&lt;')).join('<br>');
           if (d.done) { running = false; btn.disabled = false; stop.disabled = true; return; }
         } catch (e) {
