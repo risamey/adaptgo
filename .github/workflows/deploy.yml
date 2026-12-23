@@ -71,8 +71,14 @@ jobs:
 
       - name: Сайт открывается
         run: |
-          for i in 1 2 3; do
-            code=$(curl -s -o /dev/null -m 30 -w '%{http_code}' https://adaptgo.artect.ru/ || true)
-            echo "HTTP $code"; [ "$code" = 200 ] && exit 0; sleep 10
+          site=https://adaptgo.artect.ru
+          for i in 1 2 3 4; do
+            curl -s -o /dev/null -m 60 "$site/wp-cron.php?doing_wp_cron" || true   # разовые обновления темы
+            bad=""
+            for u in / /shop/ /cart/ /my-account/orders/ /checkout/order-received/1/ /articles/; do
+              code=$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$u" || true)
+              echo "$u $code"; [ "$code" = 200 ] || bad="$bad $u"
+            done
+            [ -z "$bad" ] && exit 0; sleep 10
           done
-          echo "::error::Сайт после выкладки не отвечает 200"; exit 1
+          echo "::error::После выкладки не открываются страницы:$bad"; exit 1

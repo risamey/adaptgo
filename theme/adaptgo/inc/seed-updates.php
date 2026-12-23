@@ -5,7 +5,7 @@
  */
 defined('ABSPATH') || exit;
 
-const ADAPTGO_UPDATES_VERSION = 1;
+const ADAPTGO_UPDATES_VERSION = 2;
 
 add_action('wp_loaded', function () {
     if ((int) get_option('adaptgo_updates', 0) >= ADAPTGO_UPDATES_VERSION || !get_option('adaptgo_seed_version') || !function_exists('update_field')) {
@@ -20,8 +20,13 @@ add_action('wp_loaded', function () {
         }
         update_option('adaptgo_updates_lock', time(), false);
     }
-    adaptgo_update_cert_links();
-    adaptgo_update_articles();
+    if ((int) get_option('adaptgo_updates', 0) < 1) {
+        adaptgo_update_cert_links();
+        adaptgo_update_articles();
+    }
+    // Правила адресов соберёт следующий запрос. Собирать их здесь нельзя: после смены структуры ссылок
+    // в этом же запросе теряются адреса WooCommerce («Заказ принят», оплата, личный кабинет)
+    delete_option('rewrite_rules');
     update_option('adaptgo_updates', ADAPTGO_UPDATES_VERSION, true);
     delete_option('adaptgo_updates_lock');
 }, 40);
@@ -104,5 +109,4 @@ function adaptgo_update_articles(): void
     if ($hello && $hello->post_type === 'post' && $hello->post_status === 'publish' && in_array($hello->post_title, ['Привет, мир!', 'Hello world!'], true)) {
         wp_trash_post(1);
     }
-    flush_rewrite_rules(false);
 }
