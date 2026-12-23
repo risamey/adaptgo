@@ -1213,6 +1213,56 @@
     });
   }
 
+  /* ------------------------------------------------------------------
+     Личный кабинет: вкладки входа, показ пароля, маска телефона
+     ------------------------------------------------------------------ */
+  function initAccount() {
+    $$('[data-pass-toggle]').forEach(function (b) {
+      var input = b.parentNode.querySelector('input');
+      b.hidden = false;
+      b.addEventListener('click', function () {
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        b.setAttribute('aria-pressed', show ? 'true' : 'false');
+        b.setAttribute('aria-label', show ? 'Скрыть пароль' : 'Показать пароль');
+      });
+    });
+    $$('.account-form input[type="tel"]').forEach(function (i) {
+      i.addEventListener('input', function (e) {
+        if (i.selectionStart === i.value.length && e.inputType !== 'deleteContentBackward') i.value = formatPhone(i.value);
+      });
+    });
+    $$('[data-saved-text]').forEach(function (n) {
+      var c = savedList(n.dataset.savedText).length;
+      if (c) n.textContent = 'Товаров: ' + c;
+    });
+    var auth = $('[data-auth]'), bar = auth && $('[data-auth-tabs]', auth);
+    if (!bar) return;
+    var tabs = $$('[data-auth-tab]', bar);
+    function select(name, focus) {
+      tabs.forEach(function (t) {
+        var on = t.dataset.authTab === name;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        if (on && focus) t.focus();
+      });
+      $$('[data-auth-panel]', auth).forEach(function (p) { p.hidden = p.dataset.authPanel !== name; });
+    }
+    bar.hidden = false;
+    auth.classList.add('is-tabs');
+    $$('[data-auth-panel]', auth).forEach(function (p) { p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', 'auth-tab-' + p.dataset.authPanel); });
+    tabs.forEach(function (t) {
+      t.addEventListener('click', function () {
+        select(t.dataset.authTab);
+        $$('.woocommerce-notices-wrapper > *', auth).forEach(function (n) { n.remove(); });
+      });
+      t.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); select(t === tabs[0] ? tabs[1].dataset.authTab : tabs[0].dataset.authTab, true); }
+      });
+    });
+    select(location.hash === '#register' ? 'register' : auth.dataset.auth);
+  }
+
   /* ------------------------------------------------------------------ */
   function boot() {
     initHeader();
@@ -1232,6 +1282,7 @@
     initCatalogMenu();
     initSaved();
     initModals();
+    initAccount();
     syncSaved();
     window.addEventListener('storage', syncSaved);
   }

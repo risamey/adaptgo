@@ -3,6 +3,7 @@ defined('ABSPATH') || exit;
 [$adaptgo_phone, $adaptgo_phone_href] = adaptgo_phone();
 $adaptgo_logo       = adaptgo_asset('img/brand/logo.png');
 $adaptgo_cart_count = adaptgo_cart_count();
+$adaptgo_account    = is_user_logged_in() ? 'Личный кабинет' : 'Войти в личный кабинет';
 ?>
 <!doctype html>
 <html <?php language_attributes(); ?>>
@@ -24,6 +25,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
                 <li><a href="<?php echo adaptgo_link('payment'); ?>">Оплата и доставка</a></li>
                 <li><a href="<?php echo adaptgo_link('home', '#faq'); ?>">Вопросы и ответы</a></li>
                 <li><a href="<?php echo adaptgo_link('contacts'); ?>">Контакты</a></li>
+                <li><a href="<?php echo adaptgo_link('account'); ?>">Личный кабинет</a></li>
             </ul>
         </div>
     </div>
@@ -46,6 +48,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
             </div>
             <div class="header__actions">
                 <a class="icon-btn header__phone-btn" href="<?php echo esc_attr($adaptgo_phone_href); ?>" aria-label="Позвонить: <?php echo esc_attr($adaptgo_phone); ?>"><?php echo adaptgo_icon('phone'); ?></a>
+                <a class="icon-btn header__account" href="<?php echo adaptgo_link('account'); ?>" aria-label="<?php echo esc_attr($adaptgo_account); ?>" title="Личный кабинет"><?php echo adaptgo_icon('user'); ?></a>
                 <a class="icon-btn header__compare" href="<?php echo adaptgo_link('compare'); ?>" aria-label="Сравнение"><?php echo adaptgo_icon('compare'); ?><span class="icon-btn__badge icon-btn__badge--soft" data-saved-count="compare" hidden></span></a>
                 <a class="icon-btn" href="<?php echo adaptgo_link('favorites'); ?>" aria-label="Избранное"><?php echo adaptgo_icon('heart'); ?><span class="icon-btn__badge icon-btn__badge--soft" data-saved-count="fav" hidden></span></a>
                 <a class="icon-btn" href="<?php echo adaptgo_link('cart'); ?>" aria-label="Корзина" data-cart-link><?php echo adaptgo_icon('cart'); ?><span class="icon-btn__badge" data-cart-count<?php echo $adaptgo_cart_count ? '' : ' hidden'; ?>><?php echo (int) $adaptgo_cart_count; ?></span></a>
@@ -73,6 +76,7 @@ $adaptgo_cart_count = adaptgo_cart_count();
         <nav class="drawer__body" aria-label="Мобильное меню">
             <?php adaptgo_main_menu('drawer__menu'); ?>
             <div class="drawer__group">
+                <a class="btn btn--primary drawer__account" href="<?php echo adaptgo_link('account'); ?>"><?php echo adaptgo_icon('user'); ?><?php echo esc_html($adaptgo_account); ?></a>
                 <a class="drawer__phone" href="<?php echo esc_attr($adaptgo_phone_href); ?>"><?php echo esc_html($adaptgo_phone); ?></a>
                 <?php if ($adaptgo_msg = adaptgo_option('messengers')) : ?><p class="drawer__note"><?php echo esc_html($adaptgo_msg); ?></p><?php endif; ?>
                 <div class="drawer__links">

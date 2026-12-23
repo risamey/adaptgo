@@ -5,7 +5,7 @@
  */
 defined('ABSPATH') || exit;
 
-const ADAPTGO_UPDATES_VERSION = 2;
+const ADAPTGO_UPDATES_VERSION = 3;
 
 add_action('wp_loaded', function () {
     if ((int) get_option('adaptgo_updates', 0) >= ADAPTGO_UPDATES_VERSION || !get_option('adaptgo_seed_version') || !function_exists('update_field')) {
@@ -23,6 +23,16 @@ add_action('wp_loaded', function () {
     if ((int) get_option('adaptgo_updates', 0) < 1) {
         adaptgo_update_cert_links();
         adaptgo_update_articles();
+    }
+    if ((int) get_option('adaptgo_updates', 0) < 3) {
+        // Регистрация в личном кабинете: по e-mail, пароль придумывает покупатель
+        update_option('woocommerce_enable_myaccount_registration', 'yes');
+        update_option('woocommerce_registration_generate_username', 'yes');
+        update_option('woocommerce_registration_generate_password', 'no');
+        $account = (int) get_option('woocommerce_myaccount_page_id');
+        if ($account && in_array(get_the_title($account), ['Мой аккаунт', 'My account'], true)) {
+            wp_update_post(['ID' => $account, 'post_title' => 'Личный кабинет']);
+        }
     }
     // Правила адресов соберёт следующий запрос. Собирать их здесь нельзя: после смены структуры ссылок
     // в этом же запросе теряются адреса WooCommerce («Заказ принят», оплата, личный кабинет)

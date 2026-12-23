@@ -27,6 +27,9 @@ function adaptgo_link(string $key, string $hash = ''): string
         case 'cert': // каталог с включённым фильтром «По электронному сертификату»
             $url = add_query_arg('stock[]', 'cert', $wc ? wc_get_page_permalink('shop') : home_url('/shop/'));
             break;
+        case 'account':
+            $url = $wc ? wc_get_page_permalink('myaccount') : home_url('/my-account/');
+            break;
         case 'articles':
             $url = get_permalink((int) get_option('page_for_posts')) ?: home_url('/#articles');
             break;

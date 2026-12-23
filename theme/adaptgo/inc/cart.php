@@ -6,7 +6,7 @@ defined('ABSPATH') || exit;
 
 /* ---------- Скрипты WooCommerce: только на оформлении ---------- */
 add_action('wp_enqueue_scripts', function () {
-    if (is_checkout() || is_account_page()) {
+    if (is_checkout()) {
         return;
     }
     foreach (['wc-add-to-cart', 'woocommerce', 'wc-cart', 'wc-cart-fragments', 'wc-single-product', 'wc-add-to-cart-variation', 'wc-order-attribution', 'sourcebuster-js'] as $h) {

@@ -20,6 +20,9 @@ if ($wc && is_checkout() && !is_order_received_page()) {
 if (!$wc && ($parent = wp_get_post_parent_id(get_the_ID()))) {
     $crumbs[] = [get_the_title($parent), get_permalink($parent)];
 }
+if ($wc && is_account_page()) {
+    [$title, $crumbs] = adaptgo_account_heading();
+}
 $crumbs[] = [$title, ''];
 ?>
 <div class="container page-head">
@@ -31,7 +34,7 @@ $crumbs[] = [$title, ''];
 <?php elseif ($wc && is_checkout()) : ?>
   <div class="container page-body"><?php echo do_shortcode('[woocommerce_checkout]'); ?></div>
 <?php elseif ($wc) : ?>
-  <div class="container page-body content content--wide"><?php the_content(); ?></div>
+  <div class="container page-body"><?php the_content(); ?></div>
 <?php else : ?>
   <div class="container text-layout">
     <nav class="side-nav" aria-label="Раздел «Покупателям»">
