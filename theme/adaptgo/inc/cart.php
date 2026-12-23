@@ -131,7 +131,7 @@ add_filter('woocommerce_checkout_fields', function ($fields) {
 
 add_action('woocommerce_checkout_process', function () {
     if (empty($_POST['ag_consent'])) { // phpcs:ignore
-        wc_add_notice('Чтобы оформить заказ, нужно согласие на обработку персональных данных.', 'error');
+        wc_add_notice('Чтобы оформить заказ, нужно согласие на обработку персональных данных.', 'error', ['id' => 'ag_consent']);
     }
 });
 add_action('woocommerce_checkout_create_order', function (WC_Order $order) {

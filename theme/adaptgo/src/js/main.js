@@ -1214,6 +1214,59 @@
   }
 
   /* ------------------------------------------------------------------
+     Оформление: подсвечиваем незаполненное и прокручиваем к первому такому полю
+     ------------------------------------------------------------------ */
+  function initCheckoutErrors() {
+    var form = $('[data-checkout]'), jq = window.jQuery;
+    if (!form || !jq) return;
+    function clear(input) {
+      var box = input.closest('.field, .check');
+      if (!box || !box.classList.contains('is-bad')) return;
+      box.classList.remove('is-bad');
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+      var tip = $('.field__error', box);
+      if (tip) tip.remove();
+    }
+    var target = null, until = 0;
+    function go() {
+      jq('html, body').stop(true); // WooCommerce прокручивает к началу формы, а нам нужно само поле
+      target.focus({ preventScroll: true });
+      target.closest('.field, .check').scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+    }
+    form.addEventListener('input', function (e) { clear(e.target); target = null; });
+    form.addEventListener('change', function (e) { clear(e.target); target = null; });
+    // Пересчёт доставки, начатый до отправки, снова уводит страницу наверх — возвращаемся к полю
+    jq(document.body).on('updated_checkout', function () { if (target && Date.now() < until) go(); });
+    jq(document.body).on('checkout_error', function () {
+      $$('.is-bad', form).forEach(function (box) { clear($('input, textarea', box)); });
+      var bad = [];
+      $$('.woocommerce-NoticeGroup [data-id]', form).forEach(function (li) {
+        var input = form.elements[li.dataset.id];
+        var box = input && input.closest && input.closest('.field, .check');
+        if (!box || box.classList.contains('is-bad')) return;
+        box.classList.add('is-bad');
+        input.setAttribute('aria-invalid', 'true');
+        if (box.classList.contains('field')) {
+          var tip = document.createElement('p');
+          tip.className = 'field__error';
+          tip.id = input.id + '-err';
+          tip.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>';
+          tip.appendChild(document.createTextNode('Заполните это поле'));
+          box.appendChild(tip);
+          input.setAttribute('aria-describedby', tip.id);
+        }
+        bad.push(input);
+      });
+      if (!bad.length) return;
+      bad.sort(function (a, b) { return a.compareDocumentPosition(b) & 4 ? -1 : 1; });
+      target = bad[0];
+      until = Date.now() + 8000;
+      go();
+    });
+  }
+
+  /* ------------------------------------------------------------------
      Личный кабинет: вкладки входа, показ пароля, маска телефона
      ------------------------------------------------------------------ */
   function initAccount() {
@@ -1283,6 +1336,7 @@
     initSaved();
     initModals();
     initAccount();
+    initCheckoutErrors();
     syncSaved();
     window.addEventListener('storage', syncSaved);
   }

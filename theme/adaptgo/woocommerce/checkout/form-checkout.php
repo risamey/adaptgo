@@ -60,7 +60,7 @@ $policy = get_privacy_policy_url();
     </section>
 
     <label class="check check--muted">
-      <input class="check__input" type="checkbox" name="ag_consent" value="1" required>
+      <input class="check__input" type="checkbox" id="ag_consent" name="ag_consent" value="1" required>
       <span class="check__box"></span>
       <span class="check__text">Я согласен на обработку персональных данных<?php if ($policy) : ?> и принимаю <a href="<?php echo esc_url($policy); ?>" target="_blank">политику конфиденциальности</a><?php endif; ?></span>
     </label>
