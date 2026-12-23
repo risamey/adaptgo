@@ -48,7 +48,6 @@ $adaptgo_account    = is_user_logged_in() ? 'Личный кабинет' : 'В�
             </div>
             <div class="header__actions">
                 <a class="icon-btn header__phone-btn" href="<?php echo esc_attr($adaptgo_phone_href); ?>" aria-label="Позвонить: <?php echo esc_attr($adaptgo_phone); ?>"><?php echo adaptgo_icon('phone'); ?></a>
-                <a class="icon-btn header__account" href="<?php echo adaptgo_link('account'); ?>" aria-label="<?php echo esc_attr($adaptgo_account); ?>" title="Личный кабинет"><?php echo adaptgo_icon('user'); ?></a>
                 <a class="icon-btn header__compare" href="<?php echo adaptgo_link('compare'); ?>" aria-label="Сравнение"><?php echo adaptgo_icon('compare'); ?><span class="icon-btn__badge icon-btn__badge--soft" data-saved-count="compare" hidden></span></a>
                 <a class="icon-btn" href="<?php echo adaptgo_link('favorites'); ?>" aria-label="Избранное"><?php echo adaptgo_icon('heart'); ?><span class="icon-btn__badge icon-btn__badge--soft" data-saved-count="fav" hidden></span></a>
                 <a class="icon-btn" href="<?php echo adaptgo_link('cart'); ?>" aria-label="Корзина" data-cart-link><?php echo adaptgo_icon('cart'); ?><span class="icon-btn__badge" data-cart-count<?php echo $adaptgo_cart_count ? '' : ' hidden'; ?>><?php echo (int) $adaptgo_cart_count; ?></span></a>

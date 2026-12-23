@@ -2111,7 +2111,6 @@ ul.cmenu__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: 
 /* ==========================================================================
    Личный кабинет
    ========================================================================== */
-@media (max-width: 559.98px) { .header__account { display: none; } }
 .drawer__account { width: 100%; }
 
 .account { display: grid; gap: 20px; }
