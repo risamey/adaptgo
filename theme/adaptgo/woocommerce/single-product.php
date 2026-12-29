@@ -16,7 +16,8 @@ $term    = adaptgo_main_term($id);
 $brands  = taxonomy_exists('product_brand') ? get_the_terms($id, 'product_brand') : [];
 $brand   = is_array($brands) && $brands ? $brands[0] : null;
 $cert    = adaptgo_is_cert($id);
-$note    = (string) get_post_meta($id, '_adaptgo_availability', true);
+// Срок поставки — только у товаров под заказ: после обмена с 1С товар может появиться в наличии
+$note    = $product->get_stock_status() === 'onbackorder' ? (string) get_post_meta($id, '_adaptgo_availability', true) : '';
 $images  = array_values(array_unique(array_filter(array_merge([(int) $product->get_image_id()], array_map('intval', $product->get_gallery_image_ids())))));
 $groups  = $product->is_type('variable') ? adaptgo_variation_data($product) : null;
 $can_buy = $price['value'] > 0 && $product->is_in_stock() && ($product->is_type('simple') ? $product->is_purchasable() : (bool) $groups);
