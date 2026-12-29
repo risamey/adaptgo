@@ -67,7 +67,7 @@ $cat    = $inline ? adaptgo_main_term($product->get_id()) : null;
       <?php if ($buy) : ?>
         <button class="btn btn--primary btn--block product-card__btn" type="button" data-add-to-cart="<?php echo (int) $product->get_id(); ?>"><?php echo adaptgo_icon('cart'); ?>В корзину</button>
       <?php else : ?>
-        <a class="btn btn--light btn--block product-card__btn" href="<?php echo esc_url($url); ?>"><?php echo $product->is_type('variable') && $price['value'] > 0 ? 'Выбрать параметры' : 'Подробнее'; ?></a>
+        <a class="btn btn--light btn--block product-card__btn" href="<?php echo esc_url($url); ?>"><?php echo $price['value'] > 0 && adaptgo_on_order($product) ? 'Под заказ' : ($product->is_type('variable') && $price['value'] > 0 ? 'Выбрать параметры' : 'Подробнее'); ?></a>
       <?php endif; ?>
     </div>
   <?php endif; ?>

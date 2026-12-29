@@ -6,13 +6,13 @@
  */
 defined('ABSPATH') || exit;
 
-const ADAPTGO_CF7_VERSION = 2;
+const ADAPTGO_CF7_VERSION = 3;
 
 add_filter('wpcf7_load_js', '__return_false');
 add_filter('wpcf7_load_css', '__return_false');
 add_filter('wpcf7_autop_or_not', '__return_false');
 
-/** ID формы по роли: question | quote | general. */
+/** ID формы по роли: question | quote | order | general. */
 function adaptgo_cf7_id(string $role): int
 {
     $id = (int) (get_option('adaptgo_cf7_forms', [])[$role] ?? 0);
@@ -72,6 +72,9 @@ add_action('wp_loaded', function () {
     }
     if (empty($forms['quote'])) {
         $forms['quote'] = $make('Индивидуальное ценовое предложение', 'Запрос цены', 'p', 'Например, сколько штук нужно и к какому сроку', 'Комментарий', false, 'Отправить запрос', 'Запрос отправлен');
+    }
+    if (empty($forms['order'])) {
+        $forms['order'] = $make('Заявка на товар под заказ', 'Заявка под заказ', 'o', 'Например, нужный размер или срок', 'Комментарий', false, 'Отправить заявку', 'Заявка отправлена');
     }
     if (empty($forms['general'])) {
         $forms['general'] = $make('Вопрос с сайта', 'Вопрос с сайта', 'g', 'Например, какая коляска подойдёт для дома', 'Вопрос', true, 'Отправить вопрос', 'Вопрос отправлен');

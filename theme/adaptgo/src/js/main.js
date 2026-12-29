@@ -1066,7 +1066,7 @@
     function buyAll(btn) {
       var ids = $$('.saved-list [data-add-to-cart]', root).map(function (b) { return b.dataset.addToCart; });
       var rest = $$('.saved-list__item', root).length - ids.length;
-      if (!ids.length) { toast('У этих товаров сначала нужно выбрать параметры', false); return; }
+      if (!ids.length) { toast('Эти товары оформляются на своих страницах', false); return; }
       btn.disabled = true;
       var ok = 0, count = null;
       ids.reduce(function (p, id) {
@@ -1079,7 +1079,7 @@
         btn.disabled = false;
         if (count !== null) setCartCount(count, true);
         rest += ids.length - ok;
-        toast(ok ? 'Добавлено в корзину: ' + ok + (rest ? '. Ещё ' + rest + ' — выберите параметры' : '') : 'Не получилось добавить товары', ok ? undefined : false);
+        toast(ok ? 'Добавлено в корзину: ' + ok + (rest ? '. Ещё ' + rest + ' — на странице товара' : '') : 'Не получилось добавить товары', ok ? undefined : false);
       });
     }
     load();

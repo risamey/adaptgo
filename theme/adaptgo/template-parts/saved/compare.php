@@ -41,7 +41,7 @@ $first = array_key_first($groups);
             <a class="compare__name" href="<?php echo esc_url($p->get_permalink()); ?>"><?php echo esc_html($p->get_name()); ?></a>
             <span class="compare__price"><?php echo esc_html($price['text']); ?></span>
             <?php if ($buy) : ?><button class="btn btn--primary btn--sm btn--block" type="button" data-add-to-cart="<?php echo (int) $p->get_id(); ?>"><?php echo adaptgo_icon('cart'); ?>В корзину</button>
-            <?php else : ?><a class="btn btn--light btn--sm btn--block" href="<?php echo esc_url($p->get_permalink()); ?>"><?php echo $p->is_type('variable') && $price['value'] > 0 ? 'Выбрать параметры' : 'Подробнее'; ?></a><?php endif; ?>
+            <?php else : ?><a class="btn btn--light btn--sm btn--block" href="<?php echo esc_url($p->get_permalink()); ?>"><?php echo $price['value'] > 0 && adaptgo_on_order($p) ? 'Под заказ' : ($p->is_type('variable') && $price['value'] > 0 ? 'Выбрать параметры' : 'Подробнее'); ?></a><?php endif; ?>
           </div>
         <?php endforeach; ?>
         <?php if ($n < 4) : ?><a class="compare__add" href="<?php echo esc_url($term instanceof WP_Term ? get_term_link($term) : adaptgo_shop_url()); ?>"><span class="icon-chip"><?php echo adaptgo_icon('plus'); ?></span>Добавить товар<br>из каталога</a><?php endif; ?>

@@ -1,6 +1,6 @@
 <?php
 /**
- * Модалка с формой Contact Form 7. Аргументы: role (question|quote|general), title, done (заголовок успеха), product (или null).
+ * Модалка с формой Contact Form 7. Аргументы: role (question|quote|order|general), title, done (заголовок успеха), product (или null).
  */
 defined('ABSPATH') || exit;
 $id = adaptgo_cf7_id($args['role']);

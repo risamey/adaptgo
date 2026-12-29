@@ -63,6 +63,19 @@ function adaptgo_stock(WC_Product $p): array
     }
 }
 
+/**
+ * Товар под заказ (на складе 0): в корзину не кладётся, вместо неё — заявка.
+ * Чтобы снова продавать такие товары через корзину, достаточно вернуть здесь false.
+ */
+function adaptgo_on_order(WC_Product $p): bool
+{
+    return $p->get_stock_status() === 'onbackorder';
+}
+
+$adaptgo_no_cart = fn($can, $p) => $can && !adaptgo_on_order($p);
+add_filter('woocommerce_is_purchasable', $adaptgo_no_cart, 10, 2);
+add_filter('woocommerce_variation_is_purchasable', $adaptgo_no_cart, 10, 2);
+
 /** Короткие характеристики для карточки. */
 function adaptgo_card_props(WC_Product $p): array
 {
@@ -395,7 +408,7 @@ function adaptgo_specs(WC_Product $p): array
  */
 function adaptgo_variation_data(WC_Product $p): ?array
 {
-    $key = 'ag_var_' . $p->get_id() . '_' . WC_Cache_Helper::get_transient_version('product');
+    $key = 'ag_var2_' . $p->get_id() . '_' . WC_Cache_Helper::get_transient_version('product');
     $cached = get_transient($key);
     if (is_array($cached)) {
         return $cached ?: null;
@@ -429,7 +442,7 @@ function adaptgo_variation_data(WC_Product $p): ?array
         unset($g);
         $price = (float) $v->get_price();
         $reg = (float) $v->get_regular_price();
-        $vars[] = [$cid, $values, $price > 0 ? adaptgo_rub($price) : 'Цена по запросу', $reg > $price && $price > 0 ? adaptgo_rub($reg) : '', $price > 0 && $v->is_in_stock() ? 1 : 0, $price];
+        $vars[] = [$cid, $values, $price > 0 ? adaptgo_rub($price) : 'Цена по запросу', $reg > $price && $price > 0 ? adaptgo_rub($reg) : '', $price > 0 && $v->is_in_stock() && !adaptgo_on_order($v) ? 1 : 0, $price];
     }
     // Доплаты показываем, только если опция одна: при нескольких они зависят от сочетания
     if (count($groups) === 1 && $vars) {

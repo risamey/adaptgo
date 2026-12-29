@@ -17,10 +17,11 @@ $brands  = taxonomy_exists('product_brand') ? get_the_terms($id, 'product_brand'
 $brand   = is_array($brands) && $brands ? $brands[0] : null;
 $cert    = adaptgo_is_cert($id);
 // Срок поставки — только у товаров под заказ: после обмена с 1С товар может появиться в наличии
-$note    = $product->get_stock_status() === 'onbackorder' ? (string) get_post_meta($id, '_adaptgo_availability', true) : '';
+$order   = adaptgo_on_order($product);
+$note    = $order ? (string) get_post_meta($id, '_adaptgo_availability', true) : '';
 $images  = array_values(array_unique(array_filter(array_merge([(int) $product->get_image_id()], array_map('intval', $product->get_gallery_image_ids())))));
 $groups  = $product->is_type('variable') ? adaptgo_variation_data($product) : null;
-$can_buy = $price['value'] > 0 && $product->is_in_stock() && ($product->is_type('simple') ? $product->is_purchasable() : (bool) $groups);
+$can_buy = $price['value'] > 0 && !$order && $product->is_in_stock() && ($product->is_type('simple') ? $product->is_purchasable() : (bool) $groups);
 [$mod, $stock_icon, $stock_text] = adaptgo_stock($product);
 
 $desc  = adaptgo_description((string) $product->get_description());
@@ -131,6 +132,8 @@ WC()->structured_data->generate_product_data($product);
     <div class="buy__actions">
       <?php if ($can_buy) : ?>
         <button class="btn btn--primary" type="submit" data-add-to-cart="<?php echo $product->is_type('simple') ? (int) $id : 0; ?>"><?php echo adaptgo_icon('cart'); ?>В корзину</button>
+      <?php elseif ($order && $price['value'] > 0) : ?>
+        <a class="btn btn--primary" href="<?php echo esc_url($ask); ?>" data-modal-open="order"><?php echo adaptgo_icon('clock'); ?>Под заказ</a>
       <?php else : ?>
         <a class="btn btn--primary" href="<?php echo esc_url($ask); ?>" data-modal-open="<?php echo $price['value'] > 0 ? 'question' : 'quote'; ?>"><?php echo $price['value'] > 0 ? 'Уточнить наличие' : 'Узнать цену'; ?></a>
       <?php endif; ?>
@@ -241,6 +244,9 @@ WC()->structured_data->generate_product_data($product);
     </div>
   </dialog>
 <?php endif;
+if ($order) {
+    get_template_part('template-parts/modal-form', null, ['role' => 'order', 'title' => 'Товар под заказ', 'done' => 'Заявка отправлена', 'product' => $product]);
+}
 get_template_part('template-parts/modal-form', null, ['role' => 'question', 'title' => 'Задать вопрос о товаре', 'done' => 'Вопрос отправлен', 'product' => $product]);
 get_template_part('template-parts/modal-form', null, ['role' => 'quote', 'title' => 'Индивидуальное ценовое предложение', 'done' => 'Запрос отправлен', 'product' => $product]);
 get_footer();
