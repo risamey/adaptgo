@@ -102,6 +102,13 @@ function adaptgo_product_warehouse_ids(WC_Product $p): ?array
     return $ids === null ? null : array_keys($ids);
 }
 
+/** Остаток товара или вариации по складам: [ид => количество]. */
+function adaptgo_product_warehouse_qty(WC_Product $p): array
+{
+    $w = get_post_meta($p->get_id(), '_ag_warehouses', true);
+    return is_array($w) ? array_filter(array_map('floatval', $w)) : [];
+}
+
 /** Склады, где товар сейчас есть, для карточки: [[название, адрес], …]. */
 function adaptgo_product_warehouses(WC_Product $p): array
 {

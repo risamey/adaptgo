@@ -16,6 +16,7 @@ defined('ABSPATH') || exit;
   <?php else : ?>
     <p class="empty__title">Спасибо! Заказ № <?php echo esc_html($order->get_order_number()); ?> принят</p>
     <p class="empty__text">Менеджер позвонит, подтвердит наличие и согласует доставку. Сумма заказа: <?php echo esc_html(adaptgo_rub((float) $order->get_total())); ?>.</p>
+    <?php if (str_contains($order->get_shipping_method(), ': ') && array_filter($order->get_shipping_methods(), fn($m) => $m->get_method_id() === 'local_pickup')) : ?><p class="empty__text"><?php echo esc_html($order->get_shipping_method()); ?></p><?php endif; ?>
     <?php do_action('woocommerce_thankyou_' . $order->get_payment_method(), $order->get_id()); ?>
   <?php endif; ?>
   <a class="btn btn--light" href="<?php echo esc_url(adaptgo_shop_url()); ?>">Вернуться в каталог</a>

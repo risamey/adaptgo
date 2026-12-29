@@ -897,11 +897,6 @@
         var points = $('[data-pickup]', form);
         if (points) points.hidden = !pickup;
       }
-      // Выбор склада запоминаем, чтобы он не сбросился при пересчёте
-      if (e.target.name === 'ag_pickup') {
-        form.elements.ag_pickup_touched.value = '1';
-        if (window.jQuery) window.jQuery(document.body).trigger('update_checkout');
-      }
       if (e.target.matches('[data-service]') && window.jQuery) window.jQuery(document.body).trigger('update_checkout');
     });
   }

@@ -178,87 +178,140 @@ function adaptgo_rate_info(WC_Shipping_Rate $rate): array
 
 /* ---------- Самовывоз: откуда забрать (склады приходят из 1С) ---------- */
 
-/** [ид => [название, адрес, наличие]]; наличие: true — всё из корзины есть, false — не всё, null — неизвестно. */
-function adaptgo_pickup_points(): array
+/**
+ * Где забрать корзину. Возвращает:
+ *   points — склады, где есть сразу всё: [ид => [название, адрес]] (один — выбирать не из чего, несколько — выбор);
+ *   split  — если всё сразу нигде не лежит: [ид => [название, адрес, [товары]]];
+ *   rest   — товары, по которым склад неизвестен (1С его не передала или он скрыт) либо там не хватает количества.
+ */
+function adaptgo_pickup_plan(): array
 {
-    $points = function_exists('adaptgo_1c_points') ? adaptgo_1c_points() : [];
-    if (!$points || !WC()->cart) {
-        return [];
+    $plan = ['points' => [], 'split' => [], 'rest' => []];
+    $all = function_exists('adaptgo_1c_points') ? adaptgo_1c_points() : [];
+    if (!$all || !WC()->cart) {
+        return $plan;
     }
-    foreach ($points as $id => &$pt) {
-        $pt[2] = true;
-        foreach (WC()->cart->get_cart() as $item) {
-            $ids = adaptgo_product_warehouse_ids($item['data']);
-            if ($ids !== null && !in_array($id, $ids, true)) {
-                $pt[2] = false;
-                break;
-            }
-            if ($ids === null) {
-                $pt[2] = null;
-            }
+    $label = fn(string $name, float $qty) => $name . ($qty > 1 ? ' × ' . $qty : '');
+    $items = [];
+    foreach (WC()->cart->get_cart() as $item) {
+        $has = array_intersect_key(adaptgo_product_warehouse_qty($item['data']), $all);
+        if ($has) {
+            $items[] = ['name' => $item['data']->get_name(), 'qty' => (float) $item['quantity'], 'has' => $has];
+        } else {
+            $plan['rest'][] = $label($item['data']->get_name(), (float) $item['quantity']);
         }
     }
-    unset($pt);
-    return $points;
+    if (!$items) {
+        return $plan;
+    }
+    foreach ($all as $id => $pt) {
+        if (!array_filter($items, fn($it) => ($it['has'][$id] ?? 0) < $it['qty'])) {
+            $plan['points'][$id] = $pt;
+        }
+    }
+    if ($plan['points']) {
+        return $plan;
+    }
+    // Сначала товары, у которых склад один: остальные по возможности добавляем туда же, чтобы не гонять покупателя
+    usort($items, fn($a, $b) => count($a['has']) <=> count($b['has']));
+    $take = [];
+    foreach ($items as $it) {
+        $ids = array_keys($it['has']);
+        usort($ids, fn($a, $b) => [$it['has'][$b] >= $it['qty'], isset($take[$b]), $it['has'][$b]] <=> [$it['has'][$a] >= $it['qty'], isset($take[$a]), $it['has'][$a]]);
+        $left = $it['qty'];
+        foreach ($ids as $id) {
+            $n = min($left, $it['has'][$id]);
+            if ($n > 0) {
+                $take[$id][] = $label($it['name'], $n);
+                $left -= $n;
+            }
+        }
+        if ($left > 0) {
+            $plan['rest'][] = $label($it['name'], $left);
+        }
+    }
+    foreach (array_intersect_key($all, $take) as $id => $pt) {
+        $plan['split'][$id] = [$pt[0], $pt[1], $take[$id]];
+    }
+    return $plan;
 }
 
-/** Выбранный склад; если ещё не выбирали — тот, где есть все товары. */
+/** Выбранный склад: из формы, из сессии или первый подходящий. */
 function adaptgo_pickup_chosen(array $points): string
 {
-    $id = WC()->session ? (string) WC()->session->get('ag_pickup', '') : '';
-    if (isset($points[$id])) {
-        return $id;
+    $id = (string) wc_clean(wp_unslash($_POST['ag_pickup'] ?? '')); // phpcs:ignore
+    if (!isset($points[$id])) {
+        $id = WC()->session ? (string) WC()->session->get('ag_pickup', '') : '';
     }
-    foreach ($points as $id => $pt) {
-        if ($pt[2] === true) {
-            return (string) $id;
-        }
-    }
-    return (string) array_key_first($points);
+    return isset($points[$id]) ? $id : (string) array_key_first($points);
 }
 
 add_action('woocommerce_checkout_update_order_review', function ($raw) {
     parse_str((string) $raw, $data);
-    if (WC()->session && is_string($data['ag_pickup'] ?? null) && !empty($data['ag_pickup_touched'])) {
+    if (WC()->session && is_string($data['ag_pickup'] ?? null)) {
         WC()->session->set('ag_pickup', sanitize_text_field($data['ag_pickup']));
     }
 });
 add_action('woocommerce_cart_emptied', fn() => WC()->session && WC()->session->set('ag_pickup', ''));
 
-add_action('woocommerce_checkout_process', function () {
-    $points = adaptgo_is_pickup() ? adaptgo_pickup_points() : [];
-    if ($points && !isset($points[(string) wc_clean(wp_unslash($_POST['ag_pickup'] ?? ''))])) { // phpcs:ignore
-        wc_add_notice('Выберите, откуда заберёте заказ.', 'error', ['id' => 'ag_pickup']);
-    }
-});
-
 // Склад попадает в название доставки: его видно в письмах, в заказе и в личном кабинете
 add_action('woocommerce_checkout_create_order_shipping_item', function ($item) {
-    $id = (string) wc_clean(wp_unslash($_POST['ag_pickup'] ?? '')); // phpcs:ignore
-    $pt = str_starts_with((string) $item->get_method_id(), 'local_pickup') ? (adaptgo_pickup_points()[$id] ?? null) : null;
-    if ($pt) {
-        $item->set_method_title($item->get_method_title() . ': ' . $pt[0] . ($pt[1] !== '' ? ', ' . $pt[1] : ''));
-        $item->add_meta_data('_ag_pickup_id', $id, true);
+    if (!str_starts_with((string) $item->get_method_id(), 'local_pickup')) {
+        return;
+    }
+    $plan = adaptgo_pickup_plan();
+    $place = fn(array $pt) => $pt[0] . ($pt[1] !== '' ? ', ' . $pt[1] : '');
+    $text = [];
+    $ids = [];
+    if ($plan['points']) {
+        $ids = [adaptgo_pickup_chosen($plan['points'])];
+        $text[] = $place($plan['points'][$ids[0]]);
+    }
+    foreach ($plan['split'] as $id => $pt) {
+        $ids[] = $id;
+        $text[] = $place($pt) . ' — ' . implode(', ', $pt[2]);
+    }
+    if ($plan['rest'] && $text) {
+        $text[] = 'место уточнит менеджер — ' . implode(', ', $plan['rest']);
+    }
+    if ($text) {
+        $item->set_method_title($item->get_method_title() . ': ' . implode('; ', $text));
+        $item->add_meta_data('_ag_pickup_id', implode(',', $ids), true);
     }
 });
 
 function adaptgo_pickup_html(): string
 {
-    $points = adaptgo_pickup_points();
-    if (!$points) {
+    if (!function_exists('adaptgo_1c_points') || !adaptgo_1c_points()) {
         return '';
     }
-    $chosen = adaptgo_pickup_chosen($points);
-    $html = '<div class="pickup" data-pickup' . (adaptgo_is_pickup() ? '' : ' hidden') . '><p class="pickup__title" id="ag-pickup-t">Откуда заберёте</p><div class="options" role="radiogroup" aria-labelledby="ag-pickup-t">';
-    foreach ($points as $id => [$name, $place, $has]) {
-        $html .= sprintf(
-            '<label class="option-card"><input class="check__input check__input--radio" type="radio" name="ag_pickup" value="%s"%s><span class="check__box"></span><span class="option-card__title">%s</span>%s%s</label>',
-            esc_attr($id), checked((string) $id, $chosen, false), esc_html($name),
-            $place !== '' ? '<span class="option-card__text">' . esc_html($place) . '</span>' : '',
-            $has === null ? '' : '<span class="option-card__text pickup__stock' . ($has ? ' is-in' : '') . '">' . ($has ? 'Есть в наличии' : 'Сейчас здесь есть не всё. Срок уточнит менеджер') . '</span>'
-        );
+    $plan = adaptgo_pickup_plan();
+    $list = $plan['points'] ?: $plan['split'];
+    $choose = count($plan['points']) > 1;
+    $html = '<div class="pickup" data-pickup' . (adaptgo_is_pickup() ? '' : ' hidden') . '>';
+    if ($list) {
+        $html .= '<p class="pickup__title" id="ag-pickup-t">' . ($choose ? 'Откуда заберёте' : ($plan['points'] ? 'Где забрать' : (count($list) > 1 ? 'Товары на разных складах' : 'Где забрать'))) . '</p>';
+        if (count($plan['split']) > 1) {
+            $html .= '<p class="pickup__text">Забрать нужно по каждому адресу. Если удобнее в одном месте, напишите в комментарии к заказу.</p>';
+        }
+        $html .= '<div class="options"' . ($choose ? ' role="radiogroup" aria-labelledby="ag-pickup-t"' : '') . '>';
+        $chosen = $choose ? adaptgo_pickup_chosen($list) : '';
+        foreach ($list as $id => $pt) {
+            $body = '<span class="option-card__title">' . esc_html($pt[0]) . '</span>'
+                . ($pt[1] !== '' ? '<span class="option-card__text">' . esc_html($pt[1]) . '</span>' : '')
+                . (empty($pt[2]) ? '' : '<span class="option-card__text pickup__goods">' . implode('<br>', array_map('esc_html', $pt[2])) . '</span>');
+            $html .= $choose
+                ? '<label class="option-card"><input class="check__input check__input--radio" type="radio" name="ag_pickup" value="' . esc_attr($id) . '"' . checked((string) $id, $chosen, false) . '><span class="check__box"></span>' . $body . '</label>'
+                : '<div class="option-card option-card--static">' . adaptgo_icon('pin') . $body . '</div>';
+        }
+        $html .= '</div>';
     }
-    return $html . '</div><input type="hidden" name="ag_pickup_touched" value="' . (WC()->session && WC()->session->get('ag_pickup') ? '1' : '') . '"></div>';
+    if ($plan['rest']) {
+        $html .= '<p class="note">' . adaptgo_icon('info') . '<span>' . ($list
+            ? 'Где забрать, уточнит менеджер: ' . esc_html(implode(', ', $plan['rest']))
+            : 'Менеджер позвонит и подтвердит, где и когда можно забрать заказ.') . '</span></p>';
+    }
+    return $html . '</div>';
 }
 
 function adaptgo_shipping_html(): string
