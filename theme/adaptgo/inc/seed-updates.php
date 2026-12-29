@@ -5,7 +5,7 @@
  */
 defined('ABSPATH') || exit;
 
-const ADAPTGO_UPDATES_VERSION = 3;
+const ADAPTGO_UPDATES_VERSION = 4;
 
 add_action('wp_loaded', function () {
     if ((int) get_option('adaptgo_updates', 0) >= ADAPTGO_UPDATES_VERSION || !get_option('adaptgo_seed_version') || !function_exists('update_field')) {
@@ -32,6 +32,14 @@ add_action('wp_loaded', function () {
         $account = (int) get_option('woocommerce_myaccount_page_id');
         if ($account && in_array(get_the_title($account), ['Мой аккаунт', 'My account'], true)) {
             wp_update_post(['ID' => $account, 'post_title' => 'Личный кабинет']);
+        }
+    }
+    if ((int) get_option('adaptgo_updates', 0) < 4) {
+        // Временное название, пока не подключена онлайн-оплата
+        $cod = get_option('woocommerce_cod_settings');
+        if (is_array($cod) && ($cod['title'] ?? '') === 'В магазине при получении') {
+            $cod['title'] = 'Оплатить';
+            update_option('woocommerce_cod_settings', $cod);
         }
     }
     // Правила адресов соберёт следующий запрос. Собирать их здесь нельзя: после смены структуры ссылок

@@ -176,10 +176,95 @@ function adaptgo_rate_info(WC_Shipping_Rate $rate): array
     return ['note' => (string) ($s['ag_note'] ?? ''), 'price' => (string) ($s['ag_price'] ?? '') ?: ($cost > 0 ? adaptgo_rub($cost) : 'Бесплатно')];
 }
 
+/* ---------- Самовывоз: откуда забрать (склады приходят из 1С) ---------- */
+
+/** [ид => [название, адрес, наличие]]; наличие: true — всё из корзины есть, false — не всё, null — неизвестно. */
+function adaptgo_pickup_points(): array
+{
+    $points = function_exists('adaptgo_1c_points') ? adaptgo_1c_points() : [];
+    if (!$points || !WC()->cart) {
+        return [];
+    }
+    foreach ($points as $id => &$pt) {
+        $pt[2] = true;
+        foreach (WC()->cart->get_cart() as $item) {
+            $ids = adaptgo_product_warehouse_ids($item['data']);
+            if ($ids !== null && !in_array($id, $ids, true)) {
+                $pt[2] = false;
+                break;
+            }
+            if ($ids === null) {
+                $pt[2] = null;
+            }
+        }
+    }
+    unset($pt);
+    return $points;
+}
+
+/** Выбранный склад; если ещё не выбирали — тот, где есть все товары. */
+function adaptgo_pickup_chosen(array $points): string
+{
+    $id = WC()->session ? (string) WC()->session->get('ag_pickup', '') : '';
+    if (isset($points[$id])) {
+        return $id;
+    }
+    foreach ($points as $id => $pt) {
+        if ($pt[2] === true) {
+            return (string) $id;
+        }
+    }
+    return (string) array_key_first($points);
+}
+
+add_action('woocommerce_checkout_update_order_review', function ($raw) {
+    parse_str((string) $raw, $data);
+    if (WC()->session && is_string($data['ag_pickup'] ?? null) && !empty($data['ag_pickup_touched'])) {
+        WC()->session->set('ag_pickup', sanitize_text_field($data['ag_pickup']));
+    }
+});
+add_action('woocommerce_cart_emptied', fn() => WC()->session && WC()->session->set('ag_pickup', ''));
+
+add_action('woocommerce_checkout_process', function () {
+    $points = adaptgo_is_pickup() ? adaptgo_pickup_points() : [];
+    if ($points && !isset($points[(string) wc_clean(wp_unslash($_POST['ag_pickup'] ?? ''))])) { // phpcs:ignore
+        wc_add_notice('Выберите, откуда заберёте заказ.', 'error', ['id' => 'ag_pickup']);
+    }
+});
+
+// Склад попадает в название доставки: его видно в письмах, в заказе и в личном кабинете
+add_action('woocommerce_checkout_create_order_shipping_item', function ($item) {
+    $id = (string) wc_clean(wp_unslash($_POST['ag_pickup'] ?? '')); // phpcs:ignore
+    $pt = str_starts_with((string) $item->get_method_id(), 'local_pickup') ? (adaptgo_pickup_points()[$id] ?? null) : null;
+    if ($pt) {
+        $item->set_method_title($item->get_method_title() . ': ' . $pt[0] . ($pt[1] !== '' ? ', ' . $pt[1] : ''));
+        $item->add_meta_data('_ag_pickup_id', $id, true);
+    }
+});
+
+function adaptgo_pickup_html(): string
+{
+    $points = adaptgo_pickup_points();
+    if (!$points) {
+        return '';
+    }
+    $chosen = adaptgo_pickup_chosen($points);
+    $html = '<div class="pickup" data-pickup' . (adaptgo_is_pickup() ? '' : ' hidden') . '><p class="pickup__title" id="ag-pickup-t">Откуда заберёте</p><div class="options" role="radiogroup" aria-labelledby="ag-pickup-t">';
+    foreach ($points as $id => [$name, $place, $has]) {
+        $html .= sprintf(
+            '<label class="option-card"><input class="check__input check__input--radio" type="radio" name="ag_pickup" value="%s"%s><span class="check__box"></span><span class="option-card__title">%s</span>%s%s</label>',
+            esc_attr($id), checked((string) $id, $chosen, false), esc_html($name),
+            $place !== '' ? '<span class="option-card__text">' . esc_html($place) . '</span>' : '',
+            $has === null ? '' : '<span class="option-card__text pickup__stock' . ($has ? ' is-in' : '') . '">' . ($has ? 'Есть в наличии' : 'Сейчас здесь есть не всё. Срок уточнит менеджер') . '</span>'
+        );
+    }
+    return $html . '</div><input type="hidden" name="ag_pickup_touched" value="' . (WC()->session && WC()->session->get('ag_pickup') ? '1' : '') . '"></div>';
+}
+
 function adaptgo_shipping_html(): string
 {
     ob_start();
-    echo '<div class="options" id="ag-shipping" role="radiogroup" aria-label="Способ получения">';
+    echo '<div id="ag-shipping"><div class="options" role="radiogroup" aria-label="Способ получения">';
     $any = false;
     foreach (WC()->shipping()->get_packages() as $i => $package) {
         $chosen = (string) (WC()->session->get('chosen_shipping_methods')[$i] ?? '');
@@ -196,7 +281,7 @@ function adaptgo_shipping_html(): string
     if (!$any) {
         echo '<p class="note">' . adaptgo_icon('info') . '<span>Стоимость доставки рассчитает менеджер после оформления заказа.</span></p>';
     }
-    echo '</div>';
+    echo '</div>' . adaptgo_pickup_html() . '</div>';
     return (string) ob_get_clean();
 }
 

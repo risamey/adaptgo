@@ -43,7 +43,7 @@ add_action('_/КоммерческаяИнформация/ПакетПредл�
         $a[$f['#']['Тип'][0]['#'] ?? ''] = trim((string) ($f['#']['Значение'][0]['#'] ?? ''));
     }
     $all = adaptgo_1c_warehouses();
-    $all[$id] = array_merge(['title' => '', 'place' => '', 'hide' => 0], $all[$id] ?? [], [
+    $all[$id] = array_merge(['title' => '', 'place' => '', 'hide' => 1], $all[$id] ?? [], [
         'name' => sanitize_text_field($name),
         'address' => sanitize_text_field(implode(', ', array_filter([$a['Город'] ?? '', empty($a['Улица']) ? '' : 'ул. ' . $a['Улица'], $a['Дом'] ?? '']))),
     ]);
@@ -52,7 +52,7 @@ add_action('_/КоммерческаяИнформация/ПакетПредл�
 
 // Остаток товара на каждом складе
 add_filter('edi_parse_offer_xml_object', function ($data, $xml) {
-    $data['ag_warehouses'] = [];
+    $data['ag_warehouses'] = empty($xml['Склад']) ? null : [];
     foreach ($xml['Склад'] ?? [] as $w) {
         $id = trim((string) ($w['@']['ИдСклада'] ?? ''));
         $qty = (float) str_replace(',', '.', (string) ($w['@']['КоличествоНаСкладе'] ?? 0));
@@ -63,7 +63,8 @@ add_filter('edi_parse_offer_xml_object', function ($data, $xml) {
     return $data;
 }, 10, 2);
 add_action('edi_offer_before_save', function ($product, $data) {
-    if (!empty($data['ag_warehouses'])) {
+    // Пустой список — «нигде нет», null — склады в файле не переданы
+    if (($data['ag_warehouses'] ?? null) !== null) {
         $product->update_meta_data('_ag_warehouses', $data['ag_warehouses']);
     } else {
         $product->delete_meta_data('_ag_warehouses');
@@ -76,26 +77,67 @@ function adaptgo_1c_warehouses(): array
     return is_array($all) ? $all : [];
 }
 
-/** Склады, где товар сейчас есть, для показа покупателю: [[название, адрес], …]. Количество не выводим: между обменами оно устаревает. */
-function adaptgo_product_warehouses(WC_Product $p): array
+/** Склады для покупателей (карточка товара, самовывоз): [ид => [название, адрес]]. */
+function adaptgo_1c_points(): array
 {
-    if ($p->get_stock_status() !== 'instock') {
-        return [];
-    }
-    $ids = [];
-    foreach ($p->is_type('variable') ? $p->get_children() : [$p->get_id()] as $id) {
-        if ($id === $p->get_id() || get_post_meta($id, '_stock_status', true) === 'instock') {
-            $ids += (array) (get_post_meta($id, '_ag_warehouses', true) ?: []);
-        }
-    }
     $out = [];
     foreach (adaptgo_1c_warehouses() as $id => $w) {
-        if (isset($ids[$id]) && empty($w['hide'])) {
-            $out[] = [$w['title'] ?: $w['name'], $w['place'] ?: $w['address']];
+        if (empty($w['hide'])) {
+            $out[$id] = [$w['title'] ?: $w['name'], $w['place'] ?: $w['address']];
         }
     }
     return $out;
 }
+
+/** Ид складов, где товар есть, или null, если 1С по складам о нём ничего не сообщала. Количество не показываем: между обменами оно устаревает. */
+function adaptgo_product_warehouse_ids(WC_Product $p): ?array
+{
+    $ids = null;
+    foreach ($p->is_type('variable') ? $p->get_children() : [$p->get_id()] as $id) {
+        $w = get_post_meta($id, '_ag_warehouses', true);
+        if (is_array($w)) {
+            $ids = ($ids ?? []) + (get_post_meta($id, '_stock_status', true) === 'instock' ? $w : []);
+        }
+    }
+    return $ids === null ? null : array_keys($ids);
+}
+
+/** Склады, где товар сейчас есть, для карточки: [[название, адрес], …]. */
+function adaptgo_product_warehouses(WC_Product $p): array
+{
+    $ids = $p->get_stock_status() === 'instock' ? adaptgo_product_warehouse_ids($p) : null;
+    return $ids ? array_values(array_intersect_key(adaptgo_1c_points(), array_flip($ids))) : [];
+}
+
+/* Один раз: покупателям показываем два склада, остальные скрыты; самовывоз — с выбором склада */
+add_action('wp_loaded', function () {
+    if (get_option('adaptgo_1c_points_v') || !wp_doing_cron() && !(is_admin() && !wp_doing_ajax() && current_user_can('manage_options'))) {
+        return;
+    }
+    update_option('adaptgo_1c_points_v', 1, true);
+    $all = array_map(fn($w) => ['hide' => 1] + $w, adaptgo_1c_warehouses());
+    foreach ([
+        '994377cd-123b-11ec-83f5-00155d46ae0b' => ['Магазин Ганза', 'Магазин «Ганза»', 'Нижний Новгород, ул. Родионова, 165, корп. 13, ТЦ «Ганза», 2 этаж'],
+        '132ad5e8-037b-11f2-910f-00155d46e179' => ['Склад (г.Н. Новгород, ул. Геологов)', 'Склад на Геологов', 'Нижний Новгород, ул. Геологов'],
+    ] as $id => [$name, $title, $place]) {
+        $w = $all[$id] ?? ['name' => $name, 'address' => '', 'title' => '', 'place' => ''];
+        $all[$id] = ['title' => $w['title'] ?: $title, 'place' => $w['place'] ?: $place, 'hide' => 0] + $w;
+    }
+    update_option('adaptgo_1c_warehouses', $all, false);
+
+    global $wpdb;
+    foreach ($wpdb->get_col("SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'woocommerce\\_local\\_pickup\\_%\\_settings'") as $key) {
+        $s = get_option($key);
+        if (is_array($s) && ($s['title'] ?? '') === 'Самовывоз из выставочного зала') {
+            $s['title'] = 'Самовывоз';
+            $s['ag_note'] = 'Из магазина или со склада в Нижнем Новгороде';
+            update_option($key, $s);
+        }
+    }
+    if (class_exists('WC_Cache_Helper')) {
+        WC_Cache_Helper::get_transient_version('shipping', true);
+    }
+}, 45);
 
 // WooCommerce → Склады 1С: понятные покупателю названия, адреса, скрытие
 add_action('admin_menu', function () {
@@ -112,7 +154,7 @@ add_action('admin_menu', function () {
             echo '<div class="notice notice-success"><p>Сохранено.</p></div>';
         } ?>
       <div class="wrap"><h1>Склады 1С</h1>
-      <p>Список приходит из 1С при обмене. Пустые поля — на сайте будет как в 1С. Скрытый склад не показывается покупателям, но его остаток входит в общее наличие.</p>
+      <p>Список приходит из 1С при обмене. Пустые поля — на сайте будет как в 1С. Отмеченные склады видны в карточке товара и в самовывозе. Скрытый склад покупатели не видят, но его остаток входит в общее наличие.</p>
       <?php if (!$all) : ?><p><b>Складов пока нет: они появятся после обмена.</b></p><?php else : ?>
       <form method="post"><?php wp_nonce_field('adaptgo_warehouses'); ?>
       <table class="widefat striped" style="max-width:1100px"><thead><tr><th>Показывать</th><th>В 1С</th><th>Название на сайте</th><th>Адрес на сайте</th></tr></thead><tbody>

@@ -136,7 +136,7 @@ function adaptgo_seed_inner_pages(): void
     $enabled = array_filter(WC()->payment_gateways()->payment_gateways(), fn($g) => $g->enabled === 'yes');
     if (!$enabled) {
         update_option('woocommerce_cod_settings', [
-            'enabled' => 'yes', 'title' => 'В магазине при получении',
+            'enabled' => 'yes', 'title' => 'Оплатить',
             'description' => 'Наличные, карты Мир, Visa, MasterCard или электронный сертификат',
             'instructions' => '', 'enable_for_methods' => [], 'enable_for_virtual' => 'yes',
         ]);

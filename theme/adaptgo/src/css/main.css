@@ -1154,6 +1154,9 @@ textarea.field__input { min-height: 120px; padding: 14px 16px; resize: vertical;
 .option-card__text { grid-column: 2 / -1; font-size: 14px; color: var(--c-muted); }
 .option-card__price { font-size: 15px; font-weight: 700; white-space: nowrap; text-align: right; }
 .options { display: grid; gap: 10px; }
+.pickup { margin-top: 20px; }
+.pickup__title { margin-bottom: 10px; font-size: 16px; font-weight: 600; }
+.pickup__stock.is-in { color: var(--c-text); font-weight: 600; }
 
 /* Сноска */
 .note {
