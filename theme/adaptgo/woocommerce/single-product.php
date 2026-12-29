@@ -153,6 +153,15 @@ WC()->structured_data->generate_product_data($product);
         </div>
       </div>
     <?php endif; ?>
+    <?php if ($places = function_exists('adaptgo_product_warehouses') ? adaptgo_product_warehouses($product) : []) : ?>
+      <div class="buy__info">
+        <span class="icon-chip"><?php echo adaptgo_icon('pin'); ?></span>
+        <div>
+          <p class="buy__info-title">Где в наличии</p>
+          <?php foreach ($places as [$pn, $pa]) : ?><p class="buy__info-text"><?php echo esc_html($pn . ($pa !== '' ? ' — ' . $pa : '')); ?></p><?php endforeach; ?>
+        </div>
+      </div>
+    <?php endif; ?>
     <div class="buy__info">
       <span class="icon-chip"><?php echo adaptgo_icon('truck'); ?></span>
       <div>
